@@ -400,4 +400,72 @@ describe("client-facing WebSocket on /v1/responses (issue #681)", () => {
     expect((f.error as Record<string, unknown>).code).toBe("connection_busy");
     ws.close();
   });
+
+  it("preserves status, top-level code/message, and nested error for 400 previous_response_not_found (#903)", async () => {
+    const { handleProxyRequest } = await import("@src/routes/shared/proxy-handler.js");
+    const mock = handleProxyRequest as ReturnType<typeof vi.fn>;
+    mock.mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            code: "previous_response_not_found",
+            param: "previous_response_id",
+            message: "Previous response with id 'resp_old' not found.",
+          },
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const { ws } = await connectClient(port);
+    const received = receiveJsonFrames(ws, 1);
+    ws.send(RESPONSE_CREATE_BODY);
+    const [frame] = await received;
+
+    expect(frame).toEqual({
+      type: "error",
+      status: 400,
+      code: "previous_response_not_found",
+      param: "previous_response_id",
+      message: "Previous response with id 'resp_old' not found.",
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        param: "previous_response_id",
+        message: "Previous response with id 'resp_old' not found.",
+      },
+    });
+    ws.close();
+  });
+
+  it("extracts structured error details when non-200 route response is SSE response.failed", async () => {
+    const { handleProxyRequest } = await import("@src/routes/shared/proxy-handler.js");
+    const mock = handleProxyRequest as ReturnType<typeof vi.fn>;
+    mock.mockImplementationOnce(async () =>
+      new Response(
+        'event: response.failed\ndata: {"type":"response.failed","error":{"type":"server_error","code":"upstream_transport_error","message":"socket hang up"}}\n\n',
+        { status: 502, headers: { "content-type": "text/event-stream" } },
+      ),
+    );
+
+    const { ws } = await connectClient(port);
+    const received = receiveJsonFrames(ws, 1);
+    ws.send(RESPONSE_CREATE_BODY);
+    const [frame] = await received;
+
+    expect(frame).toEqual({
+      type: "error",
+      status: 502,
+      code: "upstream_transport_error",
+      message: "socket hang up",
+      error: {
+        type: "server_error",
+        code: "upstream_transport_error",
+        message: "socket hang up",
+      },
+    });
+    ws.close();
+  });
 });

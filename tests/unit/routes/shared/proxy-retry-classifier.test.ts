@@ -74,14 +74,18 @@ describe("classifyRetryAction", () => {
     });
   });
 
-  it("fails closed instead of stripping an explicit previous_response_id", () => {
+  it("returns explicit_previous_response_not_found instead of stripping an explicit previous_response_id", () => {
     const result = classifyRetryAction(prevRespNotFound, {
       ...defaultState,
       previousResponseId: "resp_explicit",
       explicitPreviousResponseId: true,
     }, neverReplayable);
 
-    expect(result).toEqual({ type: "error_handler_decides" });
+    expect(result).toEqual({
+      type: "explicit_previous_response_not_found",
+      previousResponseId: "resp_explicit",
+      reason: "upstream_not_found",
+    });
   });
 
   describe("priority 3: error handler", () => {
@@ -127,7 +131,7 @@ describe("classifyRetryAction", () => {
     });
   });
 
-  describe("priority 2: explicit dead-owner reconnect (#789)", () => {
+  describe("priority 2: explicit previous_response_not_found (#903)", () => {
     const explicitState: RetryState = {
       ...defaultState,
       previousResponseId: "resp_explicit",
@@ -137,16 +141,20 @@ describe("classifyRetryAction", () => {
     const continuityErr = (reason: PreviousResponseWebSocketError["continuityReason"]) =>
       new PreviousResponseWebSocketError(`Owning WebSocket is unavailable (${reason})`, reason);
 
-    it.each(["missing_owner", "dead", "expired", "transport"] as const)(
-      "returns dead_owner_reconnect for stale owner reason %s",
+    it.each(["missing_owner", "dead", "expired", "transport", "account_mismatch", "no_context"] as const)(
+      "returns explicit_previous_response_not_found for unrecoverable owner reason %s",
       (reason) => {
         const result = classifyRetryAction(continuityErr(reason), explicitState, neverReplayable);
-        expect(result).toEqual({ type: "dead_owner_reconnect" });
+        expect(result).toEqual({
+          type: "explicit_previous_response_not_found",
+          previousResponseId: "resp_explicit",
+          reason,
+        });
       },
     );
 
-    it.each(["busy", "account_mismatch", "disabled", "no_key", "no_context"] as const)(
-      "keeps failing closed for reason %s",
+    it.each(["busy", "disabled", "no_key"] as const)(
+      "keeps failing closed via error_handler_decides for reason %s",
       (reason) => {
         const result = classifyRetryAction(continuityErr(reason), explicitState, neverReplayable);
         expect(result).toEqual({ type: "error_handler_decides" });
@@ -159,24 +167,18 @@ describe("classifyRetryAction", () => {
       expect(result).toEqual({ type: "error_handler_decides" });
     });
 
-    it("does NOT reconnect twice (loop guard)", () => {
-      const state: RetryState = { ...explicitState, deadOwnerReconnectDone: true };
-      const result = classifyRetryAction(continuityErr("missing_owner"), state, neverReplayable);
-      expect(result).toEqual({ type: "error_handler_decides" });
-    });
-
-    it("does NOT reconnect for non-continuity errors on explicit chains", () => {
+    it("does NOT trigger for non-continuity errors on explicit chains", () => {
       const result = classifyRetryAction(rateLimitErr, explicitState, neverReplayable);
       expect(result).toEqual({ type: "error_handler_decides" });
     });
 
-    it("does NOT reconnect for implicit chains — priority 1 replay wins", () => {
+    it("does NOT trigger for implicit chains — priority 1 replay wins", () => {
       const state: RetryState = { ...defaultState, implicitResumeActive: true };
       const result = classifyRetryAction(continuityErr("missing_owner"), state, alwaysReplayable);
       expect(result).toEqual({ type: "implicit_resume_replay" });
     });
 
-    it("does NOT reconnect without a previousResponseId", () => {
+    it("does NOT trigger without a previousResponseId", () => {
       const result = classifyRetryAction(continuityErr("missing_owner"), {
         ...defaultState,
         explicitPreviousResponseId: true,

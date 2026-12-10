@@ -314,7 +314,7 @@ export class ResponsesWebSocketServer {
     const contentType = response.headers.get("content-type") ?? "";
     if (!response.ok || !contentType.includes("text/event-stream")) {
       const textBody = await response.text();
-      this.sendErrorFrame(ws, textBody);
+      this.sendErrorFrame(ws, textBody, response.status);
       return;
     }
 
@@ -340,33 +340,57 @@ export class ResponsesWebSocketServer {
 
   /**
    * Send an error as a typed Responses WebSocket error frame (best-effort;
-   * keeps the socket alive). All error payloads are normalized to
-   * `{type:"error", error:{...}}` so clients can classify terminal errors.
+   * keeps the socket alive). All error payloads include both top-level
+   * `code`/`message` (OpenAI Responses `ResponseErrorEvent`) and nested
+   * `error: { ... }` (codex-rs / CAPI `WrappedWebsocketErrorEvent`) so every
+   * client can classify terminal errors such as `previous_response_not_found`.
    */
-  private sendErrorFrame(ws: WebSocket, rawMessage: string): void {
+  private sendErrorFrame(ws: WebSocket, rawMessage: string, status?: number): void {
     let errorType = "server_error";
     let code = "proxy_error";
     let message = rawMessage;
-    try {
-      const parsed = JSON.parse(rawMessage) as Record<string, unknown>;
-      const errObj =
-        parsed && typeof parsed.error === "object" && parsed.error !== null
-          ? (parsed.error as Record<string, unknown>)
+    let param: string | undefined;
+
+    const parsed = this.parseErrorPayload(rawMessage);
+    if (parsed) {
+      const responseObj =
+        typeof parsed.response === "object" && parsed.response !== null
+          ? (parsed.response as Record<string, unknown>)
           : undefined;
+      const errObj =
+        typeof parsed.error === "object" && parsed.error !== null
+          ? (parsed.error as Record<string, unknown>)
+          : typeof responseObj?.error === "object" && responseObj.error !== null
+            ? (responseObj.error as Record<string, unknown>)
+            : undefined;
       message =
         typeof errObj?.message === "string"
           ? errObj.message
           : typeof parsed.message === "string"
             ? parsed.message
             : rawMessage;
-      if (errObj && typeof errObj.type === "string") errorType = errObj.type;
-      if (errObj && typeof errObj.code === "string") code = errObj.code;
-    } catch {
-      /* keep raw string */
+      if (typeof errObj?.type === "string") errorType = errObj.type;
+      else if (typeof parsed.type === "string" && parsed.type !== "error" && parsed.type !== "response.failed") {
+        errorType = parsed.type;
+      }
+      if (typeof errObj?.code === "string") code = errObj.code;
+      else if (typeof parsed.code === "string") code = parsed.code;
+      if (typeof errObj?.param === "string") param = errObj.param;
+      else if (typeof parsed.param === "string") param = parsed.param;
     }
+
     const text = JSON.stringify({
       type: "error",
-      error: { type: errorType, code, message },
+      ...(status !== undefined ? { status } : {}),
+      code,
+      ...(param !== undefined ? { param } : {}),
+      message,
+      error: {
+        type: errorType,
+        code,
+        ...(param !== undefined ? { param } : {}),
+        message,
+      },
     });
     if (ws.readyState === WS_OPEN) {
       try {
@@ -375,6 +399,35 @@ export class ResponsesWebSocketServer {
         /* socket already closed */
       }
     }
+  }
+
+  private parseErrorPayload(rawMessage: string): Record<string, unknown> | null {
+    try {
+      const parsed: unknown = JSON.parse(rawMessage);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Non-200 streaming errors may arrive formatted as an SSE event block
+      // (e.g. `event: response.failed\ndata: {...}\n\n`). Extract the JSON
+      // payload from the `data:` line so structured fields are preserved.
+      const dataLines = rawMessage
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice("data:".length).trim())
+        .filter((line) => line.length > 0 && line !== "[DONE]");
+      if (dataLines.length > 0) {
+        try {
+          const parsed: unknown = JSON.parse(dataLines.join("\n"));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          /* keep raw string */
+        }
+      }
+    }
+    return null;
   }
 
   private isAbortError(err: unknown): boolean {
