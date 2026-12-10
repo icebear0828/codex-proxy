@@ -149,6 +149,33 @@ describe("createWebSocketResponse — early-stream error rejection", () => {
     }
   });
 
+  it("rejects with CodexApiError(400) for flat top-level error and nested response.error frames", async () => {
+    const flatPromise = createWebSocketResponse("wss://test/ws", {}, BASE_REQUEST);
+    flatPromise.catch(() => undefined);
+    const flatWs = await waitForOpen();
+    flatWs.emit("message", JSON.stringify({
+      type: "error",
+      code: "previous_response_not_found",
+      message: "Previous response with id 'resp_flat' not found.",
+    }));
+    await expect(flatPromise).rejects.toMatchObject({ status: 400 });
+
+    const failedPromise = createWebSocketResponse("wss://test/ws", {}, BASE_REQUEST);
+    failedPromise.catch(() => undefined);
+    const failedWs = await waitForOpen();
+    failedWs.emit("message", JSON.stringify({
+      type: "response.failed",
+      response: {
+        id: "resp_failed",
+        error: {
+          code: "previous_response_not_found",
+          message: "Previous response with id 'resp_nested' not found.",
+        },
+      },
+    }));
+    await expect(failedPromise).rejects.toMatchObject({ status: 400 });
+  });
+
   it.each(["codex.response.metadata", "response.metadata"])(
     "keeps %s behind the early barrier so a following previous_response_not_found rejects",
     async (metadataType) => {

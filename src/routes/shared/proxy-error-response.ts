@@ -29,6 +29,12 @@ export interface RespondWithProxyErrorOptions {
   useFormat429?: boolean;
 }
 
+export interface RespondWithPreviousResponseNotFoundOptions {
+  c: Context;
+  previousResponseId: string;
+  message?: string;
+}
+
 export function buildAccountExhaustionDetail(summary: AccountPoolSummary, message: string): string {
   const parts: string[] = [];
   if (summary.rate_limited) parts.push(`${summary.rate_limited} rate-limited`);
@@ -64,4 +70,32 @@ export function respondWithProxyError(options: RespondWithProxyErrorOptions): Re
   }
   c.status(status as StatusCode);
   return c.json(useFormat429 ? fmt.format429(message) : fmt.formatError(status, message));
+}
+
+/**
+ * Return a standard OpenAI Responses API HTTP 400 JSON error for an
+ * unrecoverable `previous_response_id` (even when `stream: true`).
+ *
+ * Clients such as VS Code Copilot (`chatMLFetcher.ts`) and Codex CLI check for
+ * HTTP 400 with JSON `error.code === "previous_response_not_found"` to discard
+ * their stale stateful marker and automatically resend full history (#903).
+ */
+export function respondWithPreviousResponseNotFound(
+  options: RespondWithPreviousResponseNotFoundOptions,
+): Response {
+  const { c, previousResponseId, message } = options;
+  const detail =
+    message && message.trim().length > 0
+      ? message.trim()
+      : `Previous response with id '${previousResponseId}' not found.`;
+  c.status(400);
+  return c.json({
+    type: "error",
+    error: {
+      type: "invalid_request_error",
+      code: "previous_response_not_found",
+      param: "previous_response_id",
+      message: detail,
+    },
+  });
 }

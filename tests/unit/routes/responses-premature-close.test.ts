@@ -668,4 +668,41 @@ describe("Responses reasoning usage regression", () => {
     expect(wire).toContain(JSON.stringify(usage));
     expect((collected.response as { usage: unknown }).usage).toEqual(usage);
   });
+
+  it("mirrors nested error code/message/param to top-level on passthrough error events (#903)", async () => {
+    const events = [{
+      event: "error",
+      data: {
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          code: "context_length_exceeded",
+          param: "input",
+          message: "Your input exceeds the context window",
+        },
+      },
+    }];
+
+    const chunks: string[] = [];
+    for await (const chunk of streamPassthrough(
+      createMockApi(events) as never, new Response(), "test-model", () => {}, () => {},
+    )) {
+      chunks.push(chunk);
+    }
+
+    expect(chunks).toHaveLength(1);
+    const dataLine = chunks[0].split("\n").find((l) => l.startsWith("data: "));
+    expect(dataLine).toBeDefined();
+    const parsed = JSON.parse(dataLine!.slice("data: ".length)) as Record<string, unknown>;
+    expect(parsed.type).toBe("error");
+    expect(parsed.code).toBe("context_length_exceeded");
+    expect(parsed.message).toBe("Your input exceeds the context window");
+    expect(parsed.param).toBe("input");
+    expect(parsed.error).toEqual({
+      type: "invalid_request_error",
+      code: "context_length_exceeded",
+      param: "input",
+      message: "Your input exceeds the context window",
+    });
+  });
 });

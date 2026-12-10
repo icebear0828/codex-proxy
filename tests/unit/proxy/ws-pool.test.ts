@@ -967,6 +967,53 @@ describe("WsConnectionPool", () => {
     const after = await pool.acquire("entry-A", "entry-A:conv-2", factory);
     expect(after).toEqual({ bypass: "disabled" });
   });
+
+  it("early-classifies flat error and nested response.failed response.error previous_response_not_found frames", async () => {
+    const mock = new MockWs();
+    const persistent = new PersistentWs({
+      ws: mock,
+      entryId: "entry-A",
+      poolKey: "entry-A:conv-flat",
+      hooks: { onDead: () => {} },
+    });
+
+    expect(persistent.tryAcquire()).toBe(true);
+    const flatPromise = persistent.send({
+      request: { type: "response.create", model: "m", instructions: "", input: [], store: false, stream: true },
+      signal: undefined,
+      onRateLimits: undefined,
+      reused: true,
+    });
+    flatPromise.catch(() => undefined);
+    mock.pushMessage({
+      type: "error",
+      code: "previous_response_not_found",
+      message: "Previous response with id 'resp_flat' not found.",
+    });
+    await expect(flatPromise).rejects.toMatchObject({ status: 400 });
+
+    await nextTick();
+    expect(persistent.tryAcquire()).toBe(true);
+    const nestedPromise = persistent.send({
+      request: { type: "response.create", model: "m", instructions: "", input: [], store: false, stream: true },
+      signal: undefined,
+      onRateLimits: undefined,
+      reused: true,
+    });
+    nestedPromise.catch(() => undefined);
+    mock.pushMessage({
+      type: "response.failed",
+      response: {
+        id: "resp_failed",
+        error: {
+          code: "previous_response_not_found",
+          message: "Previous response with id 'resp_nested' not found.",
+        },
+      },
+    });
+    await expect(nestedPromise).rejects.toMatchObject({ status: 400 });
+    persistent.closeGracefully();
+  });
 });
 
 describe("singleton wiring (setWsPoolConfig + getWsPool)", () => {

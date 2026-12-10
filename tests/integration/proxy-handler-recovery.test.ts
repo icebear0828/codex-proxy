@@ -41,7 +41,8 @@ vi.mock("@src/proxy/codex-api.js", () => {
   }
   class PreviousResponseWebSocketError extends CodexApiError {
     causeMessage: string;
-    constructor(causeMessage: string) {
+    continuityReason?: string;
+    constructor(causeMessage: string, continuityReason?: string) {
       super(0, JSON.stringify({
         error: {
           message:
@@ -51,6 +52,7 @@ vi.mock("@src/proxy/codex-api.js", () => {
       }));
       this.name = "PreviousResponseWebSocketError";
       this.causeMessage = causeMessage;
+      this.continuityReason = continuityReason;
     }
   }
   const CodexApi = vi.fn().mockImplementation(() => ({
@@ -435,5 +437,120 @@ describe("proxy-handler recovery & defense", () => {
     expect(body.message).toContain("1 expired");
     expect(body.message).toContain("1 disabled");
     expect(body.message).toContain("1 banned");
+  });
+
+  it.each(["missing_owner", "dead", "expired", "transport", "account_mismatch", "no_context"] as const)(
+    "returns HTTP 400 JSON previous_response_not_found on streaming explicit chain when owner WS fails with %s (#903)",
+    async (reason) => {
+      const affinityMap = getSessionAffinityMap();
+      affinityMap.record("resp_old_session", "e1", "conv-old-session");
+
+      let createCount = 0;
+      mockCreateResponse = () => {
+        createCount++;
+        return Promise.reject(
+          new PreviousResponseWebSocketError(`Owning WebSocket is unavailable (${reason})`, reason),
+        );
+      };
+
+      const accountPool = createMockAccountPool();
+      const fmt = createMockFormatAdapter();
+      const req: ProxyRequest = {
+        ...createDefaultRequest(),
+        isStreaming: true,
+        codexRequest: {
+          ...createDefaultRequest().codexRequest,
+          previous_response_id: "resp_old_session",
+          useWebSocket: true,
+        },
+      };
+
+      const { app } = buildTestApp({ accountPool, fmt, req });
+      const res = await app.request("/test", { method: "POST" });
+
+      expect(res.status).toBe(400);
+      expect(res.headers.get("content-type")).toContain("application/json");
+      expect(createCount).toBe(1);
+      expect(fmt.formatStreamError).not.toHaveBeenCalled();
+      expect(accountPool.release).toHaveBeenCalledTimes(1);
+
+      const body = await res.json();
+      expect(body).toEqual({
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          code: "previous_response_not_found",
+          param: "previous_response_id",
+          message: "Previous response with id 'resp_old_session' not found.",
+        },
+      });
+      if (reason === "account_mismatch") {
+        expect(affinityMap.lookup("resp_old_session")).toBe("e1");
+      } else {
+        expect(affinityMap.lookup("resp_old_session")).toBeNull();
+      }
+    },
+  );
+
+  it("returns HTTP 400 JSON previous_response_not_found on streaming explicit chain when upstream returns 400 previous_response_not_found", async () => {
+    const notFoundBody = JSON.stringify({
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        message: "Previous response with id 'resp_upstream_stale' not found.",
+      },
+    });
+    mockCreateResponse = () => Promise.reject(new CodexApiError(400, notFoundBody));
+
+    const accountPool = createMockAccountPool();
+    const fmt = createMockFormatAdapter();
+    const req: ProxyRequest = {
+      ...createDefaultRequest(),
+      isStreaming: true,
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        previous_response_id: "resp_upstream_stale",
+      },
+    };
+
+    const { app } = buildTestApp({ accountPool, fmt, req });
+    const res = await app.request("/test", { method: "POST" });
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(fmt.formatStreamError).not.toHaveBeenCalled();
+    const body = await res.json();
+    expect(body).toEqual({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        param: "previous_response_id",
+        message: "Previous response with id 'resp_upstream_stale' not found.",
+      },
+    });
+  });
+
+  it("keeps failing closed with 502 when explicit chain owner WS is busy", async () => {
+    mockCreateResponse = () =>
+      Promise.reject(new PreviousResponseWebSocketError("Owning WebSocket is unavailable (busy)", "busy"));
+
+    const accountPool = createMockAccountPool();
+    const fmt = createMockFormatAdapter();
+    const req: ProxyRequest = {
+      ...createDefaultRequest(),
+      isStreaming: true,
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        previous_response_id: "resp_busy_chain",
+        useWebSocket: true,
+      },
+    };
+
+    const { app } = buildTestApp({ accountPool, fmt, req });
+    const res = await app.request("/test", { method: "POST" });
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
   });
 });

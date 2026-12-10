@@ -53,7 +53,7 @@ vi.mock("@src/proxy/codex-api.js", async (importOriginal) => {
   };
 });
 
-import { CodexApiError } from "@src/proxy/codex-api.js";
+import { CodexApiError, PreviousResponseWebSocketError } from "@src/proxy/codex-api.js";
 import { createResponsesRoutes } from "@src/routes/responses.js";
 
 function createMockAccountPool() {
@@ -153,5 +153,66 @@ describe("/v1/responses stream error formatting", () => {
       },
     });
     expect(accountPool.release).toHaveBeenCalledWith("entry_1", undefined);
+  });
+
+  it("returns HTTP 400 JSON previous_response_not_found for streaming stale previous_response_id so clients like VS Code Copilot self-heal (#903)", async () => {
+    let attempts = 0;
+    mockCreateResponse = () => {
+      attempts++;
+      if (attempts === 1) {
+        return Promise.reject(
+          new PreviousResponseWebSocketError(
+            "Owning WebSocket is unavailable (missing_owner)",
+            "missing_owner",
+          ),
+        );
+      }
+      return Promise.resolve(new Response("data: {}\n\n"));
+    };
+
+    const accountPool = createMockAccountPool();
+    const app = createResponsesRoutes(accountPool as never);
+
+    // Turn 1: client sends stale explicit previous_response_id on a streaming request
+    const staleRes = await app.request("/v1/responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "codex",
+        previous_response_id: "resp_old_vscode_session",
+        input: [{ role: "user", content: "continue" }],
+        stream: true,
+      }),
+    });
+
+    expect(staleRes.status).toBe(400);
+    expect(staleRes.headers.get("Content-Type")).toContain("application/json");
+    const errBody = await staleRes.json() as { error?: { type?: string; code?: string; param?: string; message?: string } };
+    expect(errBody.error).toEqual({
+      type: "invalid_request_error",
+      code: "previous_response_not_found",
+      param: "previous_response_id",
+      message: "Previous response with id 'resp_old_vscode_session' not found.",
+    });
+    expect(attempts).toBe(1);
+
+    // Turn 2: client retries without previous_response_id (full history) and succeeds
+    const retryRes = await app.request("/v1/responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "codex",
+        input: [
+          { role: "user", content: "earlier" },
+          { role: "assistant", content: "reply" },
+          { role: "user", content: "continue" },
+        ],
+        stream: true,
+      }),
+    });
+
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.headers.get("Content-Type")).toContain("text/event-stream");
+    expect(await retryRes.text()).toContain("response.completed");
   });
 });

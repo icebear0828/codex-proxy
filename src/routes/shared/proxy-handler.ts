@@ -42,6 +42,7 @@ import { getSessionAffinityMap } from "../../auth/session-affinity.js";
 import { randomUUID } from "crypto";
 import {
   respondWithNoAccount,
+  respondWithPreviousResponseNotFound,
   respondWithProxyError,
 } from "./proxy-error-response.js";
 import { applyProxyErrorRetryTransition } from "./proxy-error-retry-transition.js";
@@ -287,7 +288,6 @@ export async function handleProxyRequest(options: HandleProxyRequestOptions): Pr
   let earlyServerErrorRetried = false;
   let transportRetried = false;
   let stripAndRetryDone = false;
-  let deadOwnerReconnectDone = false;
   const reasoningReplayCache = getReasoningReplayCache();
   const reasoningReplayItems = sessionContext.implicitPrevRespId
     ? reasoningReplayCache.lookup({
@@ -468,7 +468,6 @@ export async function handleProxyRequest(options: HandleProxyRequestOptions): Pr
           implicitResumeActive: implicitResume.isActive(),
           previousResponseId: req.codexRequest.previous_response_id,
           explicitPreviousResponseId: Boolean(sessionContext.explicitPrevRespId),
-          deadOwnerReconnectDone,
         },
         (e) => implicitResume.canReplayAfterError(e),
       );
@@ -530,28 +529,27 @@ export async function handleProxyRequest(options: HandleProxyRequestOptions): Pr
           continue;
         }
 
-        case "dead_owner_reconnect": {
-          // Explicit-chain continuity (#789): the pooled WS owning this
-          // response id was lost locally (evicted after a premature close,
-          // expired, or failed transport), but the chain is likely still
-          // valid upstream — the response typically completed before the
-          // pooled connection died. Retry the SAME request once on a fresh
-          // recovery WS and let upstream adjudicate the id instead of
-          // failing the conversation closed. No mutation: prev id, input,
-          // and account all stay as-is; a not-found reply then flows through
-          // invalidateRejectedPreviousResponse above.
-          deadOwnerReconnectDone = true;
-          const staleReason = err instanceof PreviousResponseWebSocketError
-            ? err.continuityReason
-            : undefined;
-          recoveryWsKeySuffix =
-            `recovery-${requestId.slice(0, 8)}-${++continuityRecoveryCount}`;
+        case "explicit_previous_response_not_found": {
+          // Explicit-chain continuity (#903): the physical WS owning this
+          // store=false response is gone (or belongs to another account), or
+          // upstream explicitly rejected the ID. Release the slot, clear stale
+          // local affinity for non-mismatch cases, and return a standard HTTP
+          // 400 JSON `previous_response_not_found` so clients like VS Code
+          // Copilot and Codex CLI drop the stale marker and resend full history.
+          releaseAccount(accountPool, entryId, annotateImageGenOutcome(undefined, req.expectsImageGen), released);
+          if (retryAction.reason !== "account_mismatch") {
+            forgetWsResponseOwner(retryAction.previousResponseId);
+            affinityMap.forget(retryAction.previousResponseId);
+          }
           console.warn(
-            `[explicit-resume-reconnect] rid=${requestId.slice(0, 8)} tag=${fmt.tag}` +
-            ` model=${req.model} prev=${req.codexRequest.previous_response_id?.slice(0, 16) ?? "?"}` +
-            ` reason=${staleReason} — owner WS lost locally, retrying same request on a fresh recovery WS`,
+            `[${fmt.tag}] Account ${entryId} | rid=${requestId.slice(0, 8)}` +
+            ` | explicit previous_response_id=${retryAction.previousResponseId.slice(0, 24)} unavailable (${retryAction.reason})` +
+            ` — returning 400 previous_response_not_found so client can resend full history`,
           );
-          continue;
+          return respondWithPreviousResponseNotFound({
+            c,
+            previousResponseId: retryAction.previousResponseId,
+          });
         }
 
         case "strip_and_retry": {
