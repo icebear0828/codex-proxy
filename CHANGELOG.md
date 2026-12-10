@@ -8,13 +8,13 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- 修复 VS Code Copilot 等 Responses API 客户端在老 session 续聊时因失效 `previous_response_id` 持续报错的问题（#903）：当 `store: false` 物理 WebSocket owner 丢失/过期/跨账号不匹配或上游返回 `previous_response_not_found` 时，即使 `stream: true` 也返回标准 HTTP 400 JSON（`error.code: "previous_response_not_found"`）以便客户端自动清除旧标记并重发完整历史；同时在透传 `event: error` 与客户端 WebSocket 错误帧中补齐顶层 `code`/`message` 字段。（`src/routes/shared/proxy-retry-classifier.ts`、`src/routes/shared/proxy-error-response.ts`、`src/routes/shared/proxy-handler.ts`、`src/routes/shared/direct-request-handler.ts`、`src/routes/responses-passthrough.ts`、`src/routes/responses-websocket.ts`、`src/proxy/ws-transport.ts`、`src/proxy/ws-pool.ts`）
+> 暂无已记录的变更。
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 
 ### Fixed
+
+- 修复 VS Code Copilot 等 Responses API 客户端在老 session 续聊时因失效 `previous_response_id` 持续报错的问题（#903）：当 `store: false` 物理 WebSocket owner 丢失/过期/跨账号不匹配或上游返回 `previous_response_not_found` 时，即使 `stream: true` 也返回标准 HTTP 400 JSON（`error.code: "previous_response_not_found"`）以便客户端自动清除旧标记并重发完整历史；同时在透传 `event: error` 与客户端 WebSocket 错误帧中补齐顶层 `code`/`message` 字段。（`src/routes/shared/proxy-retry-classifier.ts`、`src/routes/shared/proxy-error-response.ts`、`src/routes/shared/proxy-handler.ts`、`src/routes/shared/direct-request-handler.ts`、`src/routes/responses-passthrough.ts`、`src/routes/responses-websocket.ts`、`src/proxy/ws-transport.ts`、`src/proxy/ws-pool.ts`）
 
 - 保留 Anthropic `tool_choice.disable_parallel_tool_use` 并在内部请求与 Anthropic 上游之间传递单工具调用限制；OpenAI 的 `parallel_tool_calls` 已可端到端透传。Gemini GenerateContent API 没有等价字段，现对显式 `parallel_tool_calls: false` 请求返回 400，而不是静默丢弃该限制。（#824）
 - 保留 Anthropic 工具上的 `allowed_callers` 限制与 `strict` 校验标记，并在回发 Anthropic 上游时原样带回，不再静默丢失。（#818）
