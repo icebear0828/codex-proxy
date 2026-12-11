@@ -347,12 +347,15 @@ curl http://localhost:8080/v1/chat/completions \
 
 | 模型 ID | 推理等级 | 当前上下文 | 最大上下文 | 最大输出 | 输出 | 说明 |
 |---------|---------|------------|------------|----------|------|------|
-| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-6.1 最新工作主力：编码与日常任务（默认） |
-| `gpt-6-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-6 前沿旗舰：复杂推理与端到端 Agent 编码（`gpt-6` 为其别名） |
+| `gpt-6.3-astra` | low / medium / high / xhigh / max / ultra / persistent | 272,000 | 872,000 | 128,000 | 文本 | GPT-6.3 最新旗舰：最强综合推理与复杂任务（默认；`gpt-6.3` 为其别名；支持音频输入） |
+| `gpt-6.2-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | 文本 | GPT-6.2 快速主力：编码与日常工作（`gpt-6.2` 为其别名；默认图像宿主模型） |
+| `gpt-6.2-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | 上一代 GPT-6.2 复杂编码与专业任务旗舰 |
+| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | 文本 | GPT-6.1 Terra：高效视觉理解与计算机操作模型 |
+| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | 文本 | 上一代 GPT-6.1 编码与日常任务主力模型 |
+| `gpt-6-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-6 复杂推理与端到端 Agent 编码旗舰（`gpt-6` 为其别名） |
 | `gpt-6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | 上一代 GPT-6 工作主力模型 |
 | `gpt-6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | 文本 | 快速且经济，适合轻量任务 |
-| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-5.6 旗舰：复杂推理与编码（`gpt-5.6` 为其别名） |
-| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | 文本 | GPT-6.1 Terra Codex 模型 |
+| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-5.6 经典主力模型（`gpt-5.6` 为其别名） |
 | `gpt-5.6-terra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | 文本 | GPT-5.6 智能与成本平衡 |
 | `gpt-5.6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | 文本 | GPT-5.6 高性价比 / 高吞吐 |
 | `gpt-5.5` | low / medium / high / xhigh | 272,000 | 272,000 | 128,000 | 文本 | 复杂编码、研究和真实工作流 |
@@ -360,7 +363,7 @@ curl http://localhost:8080/v1/chat/completions \
 | `gpt-oss-20b` | low / medium / high | 131,072 | — | — | 文本 | 开源 20B 模型 |
 | `gpt-image-2` | — | — | — | — | 图像 | 图像生成工具后端（通过 `image_generation` 调用） |
 
-> **后缀**：任意 chat 模型名后追加 `-fast` 启用 Fast 模式，`-high`/`-low`/`-max`/`-ultra` 切换推理等级。例如：`gpt-5.6-sol-fast`、`gpt-5.6-sol-high-fast`、`gpt-5.6-sol-max`、`gpt-5.6-sol-ultra`。图像模型（`gpt-image-2`）不支持后缀。
+> **后缀**：任意 chat 模型名后追加 `-fast` 启用 Fast 模式，`-high`/`-low`/`-max`/`-ultra`/`-persistent` 切换推理等级。例如：`gpt-6.3-astra-fast`、`gpt-6.3-astra-persistent`、`gpt-6.2-sol-high-fast`、`gpt-6.2-sol-max`。图像模型（`gpt-image-2`）不支持后缀。
 >
 > **Plan Routing**：不同 plan（free/plus/team/business）的账号自动路由到各自支持的模型，模型可用性以登录账号对应的 Codex 后端返回为准，不要按旧的 Plus-only 表理解。模型列表由后端动态获取，自动同步；只要模型出现在 Dashboard / `/v1/models/catalog` 中，就可以作为请求里的 `model` 使用。
 >
@@ -412,7 +415,7 @@ curl -N http://localhost:8080/v1/responses \
 
 ## 🔗 客户端接入
 
-> 所有客户端的 API Key 均从控制面板 (`http://localhost:8080`) 获取。模型名填具体 ID（默认 `gpt-6.1-sol`）或任意 [可用模型](#-可用模型) ID。
+> 所有客户端的 API Key 均从控制面板 (`http://localhost:8080`) 获取。模型名填具体 ID（默认 `gpt-6.3-astra`）或任意 [可用模型](#-可用模型) ID。
 
 <details>
 <summary><h3>Claude Code (CLI)</h3></summary>

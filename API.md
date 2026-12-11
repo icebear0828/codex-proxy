@@ -106,7 +106,7 @@ Clients can connect via WebSocket to `ws://{host}:{port}/v1/responses` (or `wss:
 OpenAI Images API compatible endpoints for image generation and editing. Both endpoints dispatch by model routing:
 
 - **API-key provider** (`wire=codex-responses` with Codex JSON support): the JSON body is forwarded verbatim to `<baseUrl>/images/generations` | `<baseUrl>/images/edits` — field validation is up to the upstream.
-- **ChatGPT account mode** (any other routable model): the request is converted into a Codex Responses `image_generation` tool call routed to the configured `model.image_host_model` (default: `gpt-5.5`). For `edits`, the reference images ride along as `input_image` content parts in the user message (Edit mode, see the tool section below).
+- **ChatGPT account mode** (any other routable model): the request is converted into a Codex Responses `image_generation` tool call routed to the configured `model.image_host_model` (default: `gpt-6.2-sol`). For `edits`, the reference images ride along as `input_image` content parts in the user message (Edit mode, see the tool section below).
 
 Both return OpenAI-compatible `{ created, data: [{ b64_json, revised_prompt }] }`.
 

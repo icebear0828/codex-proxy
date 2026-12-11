@@ -240,7 +240,7 @@ export function createImagesRoutes(
   };
 
   const resolveHostModel = (c: Context): string | Response => {
-    const configuredHostModel = getConfig().model.image_host_model ?? "gpt-5.5";
+    const configuredHostModel = getConfig().model.image_host_model ?? "gpt-6.2-sol";
     const hostModel = resolveRoutableCodexHostModel(configuredHostModel);
     if (!hostModel) return formatImagesConfigurationError(c, configuredHostModel);
     return hostModel;

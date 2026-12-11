@@ -141,8 +141,11 @@ describe("Ollama bridge routes", () => {
   });
 
   it.each([
+    ["gpt-6.3-astra", "gpt-6", 272000],
+    ["gpt-6.2-sol", "gpt-6", 500000],
+    ["gpt-6.2-astra", "gpt-6", 272000],
     ["gpt-6-astra", "gpt-6", 272000],
-    ["gpt-6.1-sol", "gpt-6", 272000],
+    ["gpt-6.1-sol", "gpt-6", 500000],
     ["gpt-6.1-terra", "gpt-6", 500000],
     ["gpt-6-sol", "gpt-6", 272000],
     ["gpt-6-luna", "gpt-6", 272000],
@@ -184,6 +187,57 @@ describe("Ollama bridge routes", () => {
       });
     },
   );
+
+  it("prefers dynamic contextWindow from upstream /v1/models/:model/info over static overrides", async () => {
+    fetchMock.mockResolvedValueOnce(json({
+      id: "gpt-7.0-nova",
+      displayName: "GPT-7.0 Nova",
+      contextWindow: 1_000_000,
+      inputModalities: ["text", "image"],
+      supportedReasoningEfforts: [{ reasoningEffort: "persistent" }],
+      defaultReasoningEffort: "medium",
+    }));
+    const app = createApp();
+
+    const res = await app.request("/api/show", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-7.0-nova" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json() as Record<string, unknown>;
+    expect(body.parameters).toBe("num_ctx 1000000\nreasoning medium");
+    expect(body.model_info).toMatchObject({
+      context_length: 1_000_000,
+      upstream_id: "gpt-7.0-nova",
+    });
+  });
+
+  it.each(["max", "ultra", "persistent"])("forwards Ollama think=%s as reasoning_effort", async (effort) => {
+    fetchMock.mockResolvedValueOnce(json({
+      model: "gpt-6.3-astra",
+      created: 1_700_000_000,
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    }));
+    const app = createApp();
+
+    const res = await app.request("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-6.3-astra",
+        stream: false,
+        think: effort,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const upstreamBody = JSON.parse(fetchMock.mock.calls[0][1]?.body as string) as Record<string, unknown>;
+    expect(upstreamBody.reasoning_effort).toBe(effort);
+  });
 
   it("converts non-streaming Ollama chat requests and responses", async () => {
     fetchMock.mockResolvedValueOnce(json({

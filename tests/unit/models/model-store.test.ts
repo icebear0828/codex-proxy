@@ -72,9 +72,12 @@ import {
   removePlanSnapshot,
 } from "@src/models/model-store.js";
 
-describe("KNOWN_OFFICIAL_MODELS — GPT-6.1 / GPT-6 entries", () => {
+describe("KNOWN_OFFICIAL_MODELS — GPT-6.3 / GPT-6.2 / GPT-6.1 / GPT-6 entries", () => {
   it.each([
-    ["gpt-6.1-sol", 272000, 872000, "low"],
+    ["gpt-6.3-astra", 272000, 872000, "low"],
+    ["gpt-6.2-sol", 500000, 872000, "low"],
+    ["gpt-6.2-astra", 272000, 872000, "low"],
+    ["gpt-6.1-sol", 500000, 872000, "low"],
     ["gpt-6.1-terra", 500000, 872000, "low"],
     ["gpt-6-sol", 272000, 872000, "medium"],
     ["gpt-6-luna", 272000, 872000, "medium"],
@@ -549,10 +552,17 @@ aliases: {}
       expect(result.reasoningEffort).toBe("xhigh");
     });
 
-    it.each(["max", "ultra"])("strips -%s suffix as reasoning_effort", (effort) => {
-      const result = parseModelName(`gpt-5.4-${effort}`);
-      expect(result.modelId).toBe("gpt-5.4");
+    it.each(["max", "ultra", "persistent"])("strips -%s suffix as reasoning_effort", (effort) => {
+      const result = parseModelName(`gpt-6.3-astra-${effort}`);
+      expect(result.modelId).toBe("gpt-6.3-astra");
       expect(result.reasoningEffort).toBe(effort);
+    });
+
+    it("strips -persistent-fast as dual suffix", () => {
+      const result = parseModelName("gpt-6.3-astra-persistent-fast");
+      expect(result.modelId).toBe("gpt-6.3-astra");
+      expect(result.reasoningEffort).toBe("persistent");
+      expect(result.serviceTier).toBe("fast");
     });
 
     it("strips -low suffix as reasoning_effort", () => {
@@ -611,7 +621,7 @@ aliases: {}
       expect(isRecognizedModelName("local-simple-high-fast")).toBe(true);
     });
 
-    it("accepts known official models (gpt-6-astra, gpt-6.1-sol) and aliases", () => {
+    it("accepts known official models (gpt-6-astra, gpt-6.1-sol, gpt-6.2, gpt-6.3) and aliases", () => {
       expect(isRecognizedModelName("gpt-6-astra")).toBe(true);
       expect(isRecognizedModelName("gpt-6-astra-high")).toBe(true);
       expect(isRecognizedModelName("gpt-6-astra-ultra-fast")).toBe(true);
@@ -619,6 +629,13 @@ aliases: {}
       expect(isRecognizedModelName("gpt-6-fast")).toBe(true);
       expect(isRecognizedModelName("gpt-6.1-sol")).toBe(true);
       expect(isRecognizedModelName("gpt-6.1-sol-high")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.2-sol")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.2-astra")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.2")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.3-astra")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.3-astra-persistent")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.3-astra-persistent-fast")).toBe(true);
+      expect(isRecognizedModelName("gpt-6.3")).toBe(true);
     });
 
     it("rejects unknown model names even with valid-looking suffixes", () => {
@@ -694,6 +711,42 @@ aliases: {}
       expect(info!.defaultReasoningEffort).toBe("low");
       expect(info!.maxOutputTokens).toBe(128_000);
     });
+
+    it("returns model info for gpt-6.3-astra, gpt-6.2-sol, gpt-6.2-astra, and aliases", () => {
+      const astra63 = getModelInfo("gpt-6.3-astra");
+      expect(astra63).toBeDefined();
+      expect(astra63!.displayName).toBe("GPT-6.3-Astra");
+      expect(astra63!.contextWindow).toBe(272_000);
+      expect(astra63!.maxContextWindow).toBe(872_000);
+      expect(astra63!.defaultReasoningEffort).toBe("low");
+      expect(astra63!.inputModalities).toEqual(["text", "image", "audio"]);
+      expect(astra63!.supportedReasoningEfforts.map((e) => e.reasoningEffort)).toContain("persistent");
+      expect(astra63!.minimalClientVersion).toBe("0.177.0");
+      expect(astra63!.supportsImageDetailOriginal).toBe(true);
+      expect(astra63!.useResponsesLite).toBe(true);
+      expect(astra63!.supportsReasoningEffortUpdates).toBe(true);
+      expect(astra63!.nodeReplAutoReviewRequired).toBe(true);
+      expect(getModelInfo("gpt-6.3")?.id).toBe("gpt-6.3-astra");
+      expect(resolveModelId("gpt-6.3")).toBe("gpt-6.3-astra");
+
+      const sol62 = getModelInfo("gpt-6.2-sol");
+      expect(sol62).toBeDefined();
+      expect(sol62!.displayName).toBe("GPT-6.2-Sol");
+      expect(sol62!.contextWindow).toBe(500_000);
+      expect(sol62!.maxContextWindow).toBe(872_000);
+      expect(sol62!.minimalClientVersion).toBe("0.166.0");
+      expect(getModelInfo("gpt-6.2")?.id).toBe("gpt-6.2-sol");
+      expect(resolveModelId("gpt-6.2")).toBe("gpt-6.2-sol");
+
+      const astra62 = getModelInfo("gpt-6.2-astra");
+      expect(astra62).toBeDefined();
+      expect(astra62!.displayName).toBe("GPT-6.2-Astra");
+      expect(astra62!.contextWindow).toBe(272_000);
+      expect(astra62!.minimalClientVersion).toBe("0.166.0");
+
+      const sol61 = getModelInfo("gpt-6.1-sol");
+      expect(sol61?.contextWindow).toBe(500_000);
+    });
     it("returns model info by ID", () => {
       const info = getModelInfo("gpt-5.4");
       expect(info).toBeDefined();
@@ -718,6 +771,9 @@ aliases: {}
   describe("getModelCatalog", () => {
     it("exposes static official models alongside the live catalog", () => {
       const ids = getModelCatalog().map((m) => m.id);
+      expect(ids).toContain("gpt-6.3-astra");
+      expect(ids).toContain("gpt-6.2-sol");
+      expect(ids).toContain("gpt-6.2-astra");
       expect(ids).toContain("gpt-6-astra");
       expect(ids).toContain("gpt-6.1-sol");
       // Removed: not present in the official models.json manifest.

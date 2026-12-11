@@ -10,14 +10,14 @@ interface AnthropicSetupProps {
 }
 
 export const DEFAULT_ANTHROPIC_MODELS = {
-  opus: "gpt-6.1-sol",
-  sonnet: "gpt-6.1-terra",
+  opus: "gpt-6.3-astra",
+  sonnet: "gpt-6.2-sol",
   haiku: "gpt-6-luna",
 };
 
 export const ANTHROPIC_MODEL_PRESETS: Array<{ label: string; value: string }> = [
-  { label: "gpt-6.1-sol (Opus)", value: DEFAULT_ANTHROPIC_MODELS.opus },
-  { label: "gpt-6.1-terra (Sonnet)", value: DEFAULT_ANTHROPIC_MODELS.sonnet },
+  { label: "gpt-6.3-astra (Opus)", value: DEFAULT_ANTHROPIC_MODELS.opus },
+  { label: "gpt-6.2-sol (Sonnet)", value: DEFAULT_ANTHROPIC_MODELS.sonnet },
   { label: "gpt-6-luna (Haiku)", value: DEFAULT_ANTHROPIC_MODELS.haiku },
 ];
 

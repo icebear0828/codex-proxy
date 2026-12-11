@@ -8,7 +8,17 @@
 
 ## [Unreleased]
 
-> 暂无已记录的变更。
+### Changed
+
+- 默认兜底模型 `model.default` 升级为 `gpt-6.3-astra`，默认图像宿主模型 `model.image_host_model` 升级为 `gpt-6.2-sol`，默认客户端版本同步至 `26.1209.21633`（build `38623`）。（`config/default.yaml`、`src/config-schema.ts`、`src/routes/images.ts`）
+- 更新本地定价表 `config/model-pricing.yaml`：新增 `gpt-6.3-astra` / `gpt-6.2-sol` / `gpt-6.2-astra`（含短别名）定价，并同步 `gpt-6.1-sol` / `gpt-6.1-terra` / `gpt-6-sol` / `gpt-6-luna` 最新官方降价。（`config/model-pricing.yaml`）
+- Dashboard Anthropic Setup 预设与 API Key 兜底目录同步至 `gpt-6.3-astra` / `gpt-6.2-sol` / `gpt-6-luna`，五语 README 与 API 文档对齐官方最新目录。（`web/src/components/AnthropicSetup.tsx`、`web/src/components/GeneralSettings.tsx`、`src/auth/api-key-catalog.ts`、`README*.md`、`API*.md`）
+
+### Added
+
+- 完整支持 GPT-6.3（`gpt-6.3-astra`）与 GPT-6.2（`gpt-6.2-sol`、`gpt-6.2-astra`）模型系列：新增静态官方目录条目与内置短别名（`gpt-6.3 → gpt-6.3-astra`、`gpt-6.2 → gpt-6.2-sol`），Codex 富目录端点透传 6.3 新增能力字段（`minimal_client_version`、`supports_image_detail_original`、`use_responses_lite`、`supports_reasoning_effort_updates`、`node_repl_auto_review_required`）。（`src/models/model-store.ts`、`src/models/official-model-catalog.ts`、`src/models/codex-catalog.ts`）
+- 全链路补齐 `persistent`（以及 `max`、`ultra`）推理等级支持：覆盖模型后缀解析、effort 排序与 clamping、定价后缀剥离、`/v1/chat/completions` 请求 schema、`POST /admin/general-settings` 校验、Ollama `think` 映射与 Dashboard UI；转发至 Anthropic / Gemini 上游时向上钳制为 `xhigh` / `32000` 而不再降级。（`src/models/model-store.ts`、`src/translation/shared-utils.ts`、`src/translation/codex-request-to-anthropic.ts`、`src/types/openai.ts`、`src/routes/admin/settings.ts`、`src/ollama/bridge.ts`、`src/auth/usage-pricing.ts`、`web/src/components/ApiConfig.tsx`、`web/src/components/GeneralSettings.tsx`）
+- Ollama Bridge 优先使用 `/v1/models/:model/info` 返回的动态 `contextWindow` 并更新 6.3 / 6.2 / 6.1 兜底表。（`src/ollama/bridge.ts`）
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 

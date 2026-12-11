@@ -83,7 +83,7 @@ describe("releaseNonStreamingSuccessAccount", () => {
     expect(accountPool.release).toHaveBeenCalledWith("entry-priced", {
       ...usage,
       model: "gpt-6.1-sol",
-      estimated_cost_usd: 18.875,
+      estimated_cost_usd: 6.525,
     });
   });
 

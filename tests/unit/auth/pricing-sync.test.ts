@@ -347,12 +347,12 @@ describe("pricing sync - pricingTableURLs & multi-source dynamic pull", () => {
   });
 
   it("ensures local catalog overrides dynamic remote pricing for identical model keys", () => {
-    // Dynamic catalog sets gpt-6.1-sol to low price
+    // Dynamic catalog sets gpt-6.1-sol to a different price
     setDynamicPricingCatalog({
       "gpt-6.1-sol": {
-        input_usd_per_million: 1,
-        cached_input_usd_per_million: 0.1,
-        output_usd_per_million: 2,
+        input_usd_per_million: 99,
+        cached_input_usd_per_million: 9.9,
+        output_usd_per_million: 199,
       },
       "claude-remote-only": {
         input_usd_per_million: 3,
@@ -364,9 +364,9 @@ describe("pricing sync - pricingTableURLs & multi-source dynamic pull", () => {
     // Default loadPricingCatalog loads local config/model-pricing.yaml merged with dynamic
     const merged = loadPricingCatalog();
 
-    // Local model-pricing.yaml has gpt-6.1-sol = 5 / 0.5 / 30
-    expect(merged["gpt-6.1-sol"]?.input_usd_per_million).toBe(5);
-    expect(merged["gpt-6.1-sol"]?.output_usd_per_million).toBe(30);
+    // Local model-pricing.yaml has gpt-6.1-sol = 2 / 0.1 / 10
+    expect(merged["gpt-6.1-sol"]?.input_usd_per_million).toBe(2);
+    expect(merged["gpt-6.1-sol"]?.output_usd_per_million).toBe(10);
 
     // Remote-only model is preserved
     expect(merged["claude-remote-only"]?.input_usd_per_million).toBe(3);

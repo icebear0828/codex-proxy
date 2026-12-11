@@ -69,7 +69,11 @@ const BACKEND_MODELS = [
     supported_in_api: true,
     shell_type: "unified_exec",
     // Rich Codex-catalog-only fields: these must survive the projection.
-    minimal_client_version: "0.153.0",
+    minimal_client_version: "0.177.0",
+    supports_image_detail_original: true,
+    use_responses_lite: true,
+    supports_reasoning_effort_updates: true,
+    node_repl_auto_review_required: true,
     model_messages: {
       instructions_template: "You are Codex.",
     },
@@ -155,7 +159,11 @@ describe("GET /v1/models?client_version= — Codex native catalog shape", () => 
       supported_in_api: true,
       priority: 1,
       context_window: 272_000,
-      minimal_client_version: "0.153.0",
+      minimal_client_version: "0.177.0",
+      supports_image_detail_original: true,
+      use_responses_lite: true,
+      supports_reasoning_effort_updates: true,
+      node_repl_auto_review_required: true,
       model_messages: { instructions_template: "You are Codex." },
       availability_nux: { id: "gpt-6.1-sol-nux", markdown: "Try it" },
     });
@@ -169,6 +177,10 @@ describe("GET /v1/models?client_version= — Codex native catalog shape", () => 
     const sol = body.models.find((m) => m.slug === "gpt-6-sol");
     expect(sol).toBeDefined();
     expect(sol).not.toHaveProperty("minimal_client_version");
+    expect(sol!.supports_image_detail_original).toBe(false);
+    expect(sol!.use_responses_lite).toBe(false);
+    expect(sol!.supports_reasoning_effort_updates).toBe(false);
+    expect(sol!.node_repl_auto_review_required).toBe(false);
     expect(sol!.model_messages).toBeNull();
     expect(sol!.availability_nux).toBeNull();
   });

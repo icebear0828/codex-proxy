@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   calculateUsageCostUsd,
   createPricingCatalog,
+  loadPricingCatalog,
   type ModelPricing,
 } from "@src/auth/usage-pricing.js";
 
@@ -35,7 +36,7 @@ describe("usage pricing", () => {
     expect(calculateUsageCostUsd("not-in-catalog", { input_tokens: 1_000_000, output_tokens: 1_000_000 }, catalog)).toBe(0);
   });
 
-  it("resolves -max and -ultra reasoning tiers to the base model pricing", () => {
+  it("resolves -max, -ultra, and -persistent reasoning tiers to the base model pricing", () => {
     const tierCatalog = createPricingCatalog({
       "gpt-test": {
         input_usd_per_million: 2,
@@ -45,6 +46,49 @@ describe("usage pricing", () => {
     });
     expect(calculateUsageCostUsd("gpt-test-max", { input_tokens: 1_000_000, output_tokens: 0 }, tierCatalog)).toBe(2);
     expect(calculateUsageCostUsd("gpt-test-ultra", { input_tokens: 1_000_000, output_tokens: 0 }, tierCatalog)).toBe(2);
+    expect(calculateUsageCostUsd("gpt-test-persistent", { input_tokens: 1_000_000, output_tokens: 0 }, tierCatalog)).toBe(2);
+    expect(calculateUsageCostUsd("gpt-test-persistent-fast", { input_tokens: 1_000_000, output_tokens: 0 }, tierCatalog)).toBe(2);
+  });
+
+  it("includes GPT-6.3, GPT-6.2, and updated GPT-6.1/6 prices in config/model-pricing.yaml", () => {
+    const bundled = loadPricingCatalog("config");
+    expect(bundled["gpt-6.3-astra"]).toEqual({
+      input_usd_per_million: 8,
+      cached_input_usd_per_million: 0.4,
+      output_usd_per_million: 40,
+    });
+    expect(bundled["gpt-6.3"]).toEqual(bundled["gpt-6.3-astra"]);
+    expect(bundled["gpt-6.2-astra"]).toEqual({
+      input_usd_per_million: 8,
+      cached_input_usd_per_million: 0.4,
+      output_usd_per_million: 40,
+    });
+    expect(bundled["gpt-6.2-sol"]).toEqual({
+      input_usd_per_million: 2,
+      cached_input_usd_per_million: 0.1,
+      output_usd_per_million: 10,
+    });
+    expect(bundled["gpt-6.2"]).toEqual(bundled["gpt-6.2-sol"]);
+    expect(bundled["gpt-6.1-sol"]).toEqual({
+      input_usd_per_million: 2,
+      cached_input_usd_per_million: 0.1,
+      output_usd_per_million: 10,
+    });
+    expect(bundled["gpt-6.1-terra"]).toEqual({
+      input_usd_per_million: 1,
+      cached_input_usd_per_million: 0.05,
+      output_usd_per_million: 5,
+    });
+    expect(bundled["gpt-6-sol"]).toEqual({
+      input_usd_per_million: 2,
+      cached_input_usd_per_million: 0.2,
+      output_usd_per_million: 10,
+    });
+    expect(bundled["gpt-6-luna"]).toEqual({
+      input_usd_per_million: 0.1,
+      cached_input_usd_per_million: 0.01,
+      output_usd_per_million: 0.5,
+    });
   });
 
   it("matches bare model names for custom upstream requests", () => {
