@@ -117,6 +117,14 @@ export interface CodexModelInfo {
   modelMessages?: Record<string, unknown> | null;
   /** Minimum Codex CLI version the backend requires for this model. */
   minimalClientVersion?: string;
+  /** Whether the model supports original-resolution image detail. */
+  supportsImageDetailOriginal?: boolean;
+  /** Whether the backend opts this model into Responses Lite wire mode. */
+  useResponsesLite?: boolean;
+  /** Whether the model accepts mid-turn reasoning effort updates. */
+  supportsReasoningEffortUpdates?: boolean;
+  /** Whether Node REPL invocations require automatic review. */
+  nodeReplAutoReviewRequired?: boolean;
   /** Where this model entry came from */
   source?: "static" | "backend" | "custom" | "runtime";
 }
@@ -197,6 +205,10 @@ export interface BackendModelEntry {
   availability_nux?: Record<string, unknown> | null;
   model_messages?: Record<string, unknown> | null;
   minimal_client_version?: string;
+  supports_image_detail_original?: boolean;
+  use_responses_lite?: boolean;
+  supports_reasoning_effort_updates?: boolean;
+  node_repl_auto_review_required?: boolean;
   available_in_plans?: string[];
 }
 
@@ -216,19 +228,53 @@ interface NormalizedModelWithMeta extends CodexModelInfo {
 // ── Constants ────────────────────────────────────────────────────────
 
 const SERVICE_TIER_SUFFIXES = new Set(["fast", "flex"]);
-const EFFORT_SUFFIXES = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const EFFORT_SUFFIXES = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 /** ChatGPT UI selectors that are not valid Codex model IDs. */
 const CHATGPT_ONLY_MODEL_IDS = new Set(["auto"]);
 
 export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Map<string, CodexModelInfo>([
   [
-    "gpt-6-astra",
+    "gpt-6.3-astra",
     {
-      id: "gpt-6-astra",
-      displayName: "GPT-6 Astra",
-      description: "Flagship frontier model for complex reasoning, coding, and end-to-end agentic work.",
+      id: "gpt-6.3-astra",
+      displayName: "GPT-6.3-Astra",
+      description: "Our most capable and intuitive model. Requires Codex CLI >= 0.177.0.",
       isDefault: false,
       contextWindow: 272000,
+      maxContextWindow: 872000,
+      maxOutputTokens: 128000,
+      inputModalities: ["text", "image", "audio"],
+      outputModalities: ["text"],
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low", description: "Fast responses with lighter reasoning" },
+        { reasoningEffort: "medium", description: "Balances speed and reasoning depth for everyday tasks" },
+        { reasoningEffort: "high", description: "Greater reasoning depth for complex problems" },
+        { reasoningEffort: "xhigh", description: "Extra high reasoning depth for complex problems" },
+        { reasoningEffort: "max", description: "Maximum reasoning depth for the hardest problems" },
+        { reasoningEffort: "ultra", description: "Maximum reasoning with automatic task delegation" },
+        { reasoningEffort: "persistent", description: "Keep working on long-running tasks" },
+      ],
+      defaultReasoningEffort: "low",
+      supportsPersonality: false,
+      supportedInApi: true,
+      priority: 1,
+      minimalClientVersion: "0.177.0",
+      supportsImageDetailOriginal: true,
+      useResponsesLite: true,
+      supportsReasoningEffortUpdates: true,
+      nodeReplAutoReviewRequired: true,
+      upgrade: null,
+      source: "static",
+    },
+  ],
+  [
+    "gpt-6.2-sol",
+    {
+      id: "gpt-6.2-sol",
+      displayName: "GPT-6.2-Sol",
+      description: "Fast, go-to model for coding and everyday work. Requires Codex CLI >= 0.166.0.",
+      isDefault: false,
+      contextWindow: 500000,
       maxContextWindow: 872000,
       maxOutputTokens: 128000,
       inputModalities: ["text", "image"],
@@ -243,16 +289,19 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
       ],
       defaultReasoningEffort: "low",
       supportsPersonality: false,
+      supportedInApi: true,
+      priority: 2,
+      minimalClientVersion: "0.166.0",
       upgrade: null,
       source: "static",
     },
   ],
   [
-    "gpt-6.1-sol",
+    "gpt-6.2-astra",
     {
-      id: "gpt-6.1-sol",
-      displayName: "GPT-6.1-Sol",
-      description: "Latest workhorse model for coding and everyday work. Requires Codex CLI >= 0.153.0.",
+      id: "gpt-6.2-astra",
+      displayName: "GPT-6.2-Astra",
+      description: "Previous generation model for complex coding and professional work. Requires Codex CLI >= 0.166.0.",
       isDefault: false,
       contextWindow: 272000,
       maxContextWindow: 872000,
@@ -270,7 +319,8 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
       defaultReasoningEffort: "low",
       supportsPersonality: false,
       supportedInApi: true,
-      priority: 1,
+      priority: 3,
+      minimalClientVersion: "0.166.0",
       upgrade: null,
       source: "static",
     },
@@ -280,7 +330,7 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
     {
       id: "gpt-6.1-terra",
       displayName: "GPT-6.1 Terra",
-      description: "GPT-6.1 Terra Codex model. Requires Codex CLI >= 0.153.0.",
+      description: "Efficient model that excels at visual understanding and computer use. Requires Codex CLI >= 0.153.0.",
       isDefault: false,
       contextWindow: 500000,
       maxContextWindow: 872000,
@@ -297,7 +347,67 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
       ],
       defaultReasoningEffort: "low",
       supportsPersonality: false,
-      priority: 7,
+      supportedInApi: true,
+      priority: 4,
+      minimalClientVersion: "0.153.0",
+      upgrade: null,
+      source: "static",
+    },
+  ],
+  [
+    "gpt-6.1-sol",
+    {
+      id: "gpt-6.1-sol",
+      displayName: "GPT-6.1-Sol",
+      description: "Previous generation model for coding and everyday work. Requires Codex CLI >= 0.153.0.",
+      isDefault: false,
+      contextWindow: 500000,
+      maxContextWindow: 872000,
+      maxOutputTokens: 128000,
+      inputModalities: ["text", "image"],
+      outputModalities: ["text"],
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low", description: "Fast responses with lighter reasoning" },
+        { reasoningEffort: "medium", description: "Balances speed and reasoning depth for everyday tasks" },
+        { reasoningEffort: "high", description: "Greater reasoning depth for complex problems" },
+        { reasoningEffort: "xhigh", description: "Extra high reasoning depth for complex problems" },
+        { reasoningEffort: "max", description: "Maximum reasoning depth for the hardest problems" },
+        { reasoningEffort: "ultra", description: "Maximum reasoning with automatic task delegation" },
+      ],
+      defaultReasoningEffort: "low",
+      supportsPersonality: false,
+      supportedInApi: true,
+      priority: 5,
+      minimalClientVersion: "0.153.0",
+      upgrade: null,
+      source: "static",
+    },
+  ],
+  [
+    "gpt-6-astra",
+    {
+      id: "gpt-6-astra",
+      displayName: "GPT-6 Astra",
+      description: "Previous generation model for complex coding and professional work. Requires Codex CLI >= 0.153.0.",
+      isDefault: false,
+      contextWindow: 272000,
+      maxContextWindow: 872000,
+      maxOutputTokens: 128000,
+      inputModalities: ["text", "image"],
+      outputModalities: ["text"],
+      supportedReasoningEfforts: [
+        { reasoningEffort: "low", description: "Fast responses with lighter reasoning" },
+        { reasoningEffort: "medium", description: "Balances speed and reasoning depth for everyday tasks" },
+        { reasoningEffort: "high", description: "Greater reasoning depth for complex problems" },
+        { reasoningEffort: "xhigh", description: "Extra high reasoning depth for complex problems" },
+        { reasoningEffort: "max", description: "Maximum reasoning depth for the hardest problems" },
+        { reasoningEffort: "ultra", description: "Maximum reasoning with automatic task delegation" },
+      ],
+      defaultReasoningEffort: "low",
+      supportsPersonality: false,
+      supportedInApi: true,
+      priority: 6,
+      minimalClientVersion: "0.153.0",
       upgrade: null,
       source: "static",
     },
@@ -307,7 +417,7 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
     {
       id: "gpt-6-sol",
       displayName: "GPT-6-Sol",
-      description: "Previous generation workhorse model. Requires Codex CLI >= 0.155.0.",
+      description: "Legacy model for coding and everyday work. Requires Codex CLI >= 0.155.0.",
       isDefault: false,
       contextWindow: 272000,
       maxContextWindow: 872000,
@@ -324,7 +434,9 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
       ],
       defaultReasoningEffort: "medium",
       supportsPersonality: false,
-      priority: 3,
+      supportedInApi: true,
+      priority: 7,
+      minimalClientVersion: "0.155.0",
       upgrade: null,
       source: "static",
     },
@@ -350,7 +462,9 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
       ],
       defaultReasoningEffort: "medium",
       supportsPersonality: false,
-      priority: 4,
+      supportedInApi: true,
+      priority: 8,
+      minimalClientVersion: "0.155.0",
       upgrade: null,
       source: "static",
     },
@@ -359,6 +473,8 @@ export const KNOWN_OFFICIAL_MODELS: ReadonlyMap<string, CodexModelInfo> = new Ma
 
 export const BUILTIN_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "gpt-6": "gpt-6-astra",
+  "gpt-6.2": "gpt-6.2-sol",
+  "gpt-6.3": "gpt-6.3-astra",
 };
 
 /**
@@ -908,6 +1024,18 @@ function normalizeBackendModel(raw: BackendModelEntry): NormalizedModelWithMeta 
   }
   if (typeof raw.minimal_client_version === "string" && raw.minimal_client_version.trim()) {
     out.minimalClientVersion = raw.minimal_client_version.trim();
+  }
+  if (typeof raw.supports_image_detail_original === "boolean") {
+    out.supportsImageDetailOriginal = raw.supports_image_detail_original;
+  }
+  if (typeof raw.use_responses_lite === "boolean") {
+    out.useResponsesLite = raw.use_responses_lite;
+  }
+  if (typeof raw.supports_reasoning_effort_updates === "boolean") {
+    out.supportsReasoningEffortUpdates = raw.supports_reasoning_effort_updates;
+  }
+  if (typeof raw.node_repl_auto_review_required === "boolean") {
+    out.nodeReplAutoReviewRequired = raw.node_repl_auto_review_required;
   }
   // Only set outputModalities when backend provided it — otherwise the spread
   // in applyBackendModels would clobber the static catalog value with undefined.

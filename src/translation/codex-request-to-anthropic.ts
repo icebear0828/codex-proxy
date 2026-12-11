@@ -198,7 +198,13 @@ export function translateCodexToAnthropicRequest(
     if (/^claude-(?:opus|sonnet|haiku)-(?:4-(?:[7-9]|[1-9][0-9])|[5-9])(?:-|$)/.test(modelId)) {
       body.thinking = { type: "adaptive" };
       const effort = req.reasoning.effort;
-      body.output_config = { effort: effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh" ? effort : "medium" };
+      const mappedEffort =
+        effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh"
+          ? effort
+          : effort === "max" || effort === "ultra" || effort === "persistent"
+            ? "xhigh"
+            : "medium";
+      body.output_config = { effort: mappedEffort };
     } else {
       const budget = REASONING_EFFORT_BUDGET[req.reasoning.effort] ?? 8192;
       const supportsExpandedOutput = /^claude-(?:3-7|(?:sonnet|opus|haiku)-4)/.test(modelId);

@@ -51,6 +51,11 @@ function modelEntry(overrides: Record<string, unknown> = {}): Record<string, unk
     visibility: "list",
     supported_in_api: true,
     priority: 1,
+    minimal_client_version: "0.177.0",
+    supports_image_detail_original: true,
+    use_responses_lite: true,
+    supports_reasoning_effort_updates: true,
+    node_repl_auto_review_required: true,
     ...overrides,
   };
 }
@@ -105,6 +110,11 @@ describe("OfficialCatalogSync", () => {
       visibility: "list",
       priority: 1,
       supportedInApi: true,
+      minimalClientVersion: "0.177.0",
+      supportsImageDetailOriginal: true,
+      useResponsesLite: true,
+      supportsReasoningEffortUpdates: true,
+      nodeReplAutoReviewRequired: true,
       supportsPersonality: false,
       upgrade: null,
       source: "static",
@@ -339,6 +349,11 @@ describe("toBackendModelEntries", () => {
       visibility: "list",
       priority: 1,
       supported_in_api: true,
+      minimal_client_version: "0.177.0",
+      supports_image_detail_original: true,
+      use_responses_lite: true,
+      supports_reasoning_effort_updates: true,
+      node_repl_auto_review_required: true,
     });
   });
 });

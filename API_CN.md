@@ -115,7 +115,7 @@ OpenAI Images API 兼容的图片生成接口。
 }
 ```
 
-- 代理将图像生成请求转换为 Codex Responses 的 `image_generation` 工具调用，并路由至配置的 `model.image_host_model`（默认：`gpt-5.5`）。
+- 代理将图像生成请求转换为 Codex Responses 的 `image_generation` 工具调用，并路由至配置的 `model.image_host_model`（默认：`gpt-6.2-sol`）。
 - 返回 OpenAI 兼容格式 `{ created, data: [{ b64_json, revised_prompt }] }`。
 
 ### POST /v1/embeddings

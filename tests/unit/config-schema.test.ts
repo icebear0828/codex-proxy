@@ -46,7 +46,8 @@ describe("ConfigSchema", () => {
     expect(result.auth.refresh_concurrency).toBe(2);
     expect(result.auth.max_concurrent_per_account).toBe(3);
     expect(result.auth.request_interval_ms).toBe(50);
-    expect(result.model.default).toBe("gpt-6.1-sol");
+    expect(result.model.default).toBe("gpt-6.3-astra");
+    expect(result.model.image_host_model).toBe("gpt-6.2-sol");
     expect(result.model.official_catalog_sync).toBe(true);
     expect(result.model.official_catalog_refresh_hours).toBe(6);
     expect(result.model.default_reasoning_effort).toBeNull();

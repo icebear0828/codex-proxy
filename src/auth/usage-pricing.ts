@@ -23,7 +23,7 @@ export type PricingCatalog = Readonly<Record<string, ModelPricing>>;
 const PRICE_FILE_YAML = "model-pricing.yaml";
 const PRICE_FILE_JSON = "model-pricing.json";
 const PRICE_FILE = PRICE_FILE_YAML;
-const MODEL_SUFFIX_PATTERN = /-(?:fast|flex|max|ultra|none|minimal|low|medium|high|xhigh)$/;
+const MODEL_SUFFIX_PATTERN = /-(?:fast|flex|max|ultra|persistent|none|minimal|low|medium|high|xhigh)$/;
 
 let dynamicPricingCatalog: PricingCatalog | null = null;
 

@@ -81,7 +81,7 @@ export const ConfigSchema = z.object({
   }),
 
   model: z.object({
-    default: z.string().default("gpt-6.1-sol"),
+    default: z.string().default("gpt-6.3-astra"),
     /** Sync the official Codex model manifest from the openai/codex repository.
      *  Credential-free; failures silently fall back to the backend fetch. */
     official_catalog_sync: z.boolean().default(true),
@@ -97,7 +97,7 @@ export const ConfigSchema = z.object({
       .refine((model) => model.toLowerCase() !== "gpt-image-2", {
         message: "model.image_host_model must be a Codex chat model, not gpt-image-2",
       })
-      .default("gpt-5.5"),
+      .default("gpt-6.2-sol"),
     default_reasoning_effort: z.string().nullable().default(null),
     default_service_tier: z.string().nullable().default(null),
     /** Forced service tiers for OAuth models, overriding client tier preferences. */

@@ -178,6 +178,20 @@ describe("translateCodexToAnthropicRequest", () => {
     expect(result.output_config).toEqual({ effort: "high" });
   });
 
+  it.each(["max", "ultra", "persistent"])("clamps %s upward to xhigh on Claude 4.7+ adaptive thinking", (effort) => {
+    const req = makeBaseRequest({ reasoning: { effort } });
+    const result = translateCodexToAnthropicRequest(req, "claude-opus-4-7");
+    expect(result.thinking).toEqual({ type: "adaptive" });
+    expect(result.output_config).toEqual({ effort: "xhigh" });
+  });
+
+  it.each(["max", "ultra", "persistent"])("maps %s to 32000 thinking budget on Claude 4", (effort) => {
+    const req = makeBaseRequest({ reasoning: { effort } });
+    const result = translateCodexToAnthropicRequest(req, "claude-opus-4-20250514");
+    expect(result.max_tokens).toBe(32768);
+    expect(result.thinking).toEqual({ type: "enabled", budget_tokens: 32000 });
+  });
+
   it("preserves forced tool choice without incompatible extended thinking", () => {
     const req = makeBaseRequest({
       tools: [{ type: "function", name: "weather" }],

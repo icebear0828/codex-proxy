@@ -252,15 +252,27 @@ describe("ChatCompletionRequestSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("parses reasoning_effort", () => {
-    const result = ChatCompletionRequestSchema.safeParse({
-      model: "gpt-5.4",
-      messages: [{ role: "user", content: "Think hard" }],
-      reasoning_effort: "high",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.reasoning_effort).toBe("high");
+  it("parses reasoning_effort across all supported tiers including max, ultra, and persistent", () => {
+    for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]) {
+      const direct = ChatCompletionRequestSchema.safeParse({
+        model: "gpt-6.3-astra",
+        messages: [{ role: "user", content: "Think hard" }],
+        reasoning_effort: effort,
+      });
+      expect(direct.success).toBe(true);
+      if (direct.success) {
+        expect(direct.data.reasoning_effort).toBe(effort);
+      }
+
+      const nested = ChatCompletionRequestSchema.safeParse({
+        model: "gpt-6.3-astra",
+        messages: [{ role: "user", content: "Think hard" }],
+        reasoning: { effort },
+      });
+      expect(nested.success).toBe(true);
+      if (nested.success) {
+        expect(nested.data.reasoning_effort).toBe(effort);
+      }
     }
   });
 
