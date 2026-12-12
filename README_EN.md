@@ -623,6 +623,27 @@ for await (const chunk of stream) {
 
 All configuration in `config/default.yaml`:
 
+> **Docker difference:** the container only seeds config defaults that are **missing** from the mounted volume, so files added by a newer image appear on upgrade and your edits are never overwritten. The model price table is the one exception: images set `CODEX_PROXY_BUILTIN_DEFAULTS_DIR=/defaults`, so the server reads `/defaults/model-pricing.yaml` straight from the image instead of seeding it into the volume — prices always follow the image tag (see below).
+
+### Model pricing and overrides
+
+The cost-estimation price table (USD per 1M tokens) is merged in this order, last one winning:
+
+1. dynamic remote catalog (LiteLLM / OpenRouter sync, cached at `data/model-pricing-cache.json`) — lowest fallback;
+2. the image-baked `model-pricing.yaml` (Docker: `/defaults/model-pricing.yaml`, located through `CODEX_PROXY_BUILTIN_DEFAULTS_DIR`);
+3. `config/model-pricing.yaml` in the config volume (`config/model-pricing.json` when no YAML exists — unchanged legacy behavior);
+4. `config/model-pricing.override.yaml` — explicit override, highest precedence. It may list only the models you want to pin (each entry still needs all three price fields); everything else falls through to the layers above.
+
+Compatibility rules in Docker built-in mode:
+
+- A config-volume `model-pricing.yaml` that is **byte-for-byte one of this project's released versions** (built-in SHA-256 allowlist; only CRLF is normalized to LF before hashing) is recognized as a stale seed copy and ignored in favor of the image's newer values. The file is **never deleted or modified**, so no manual cleanup is needed when upgrading.
+- Anything else — even a comment or whitespace tweak — counts as a user edit and stays authoritative for the models it lists; image defaults only fill in the models it does not mention. To go back to image prices entirely, delete that file (or move the prices you want to keep into `model-pricing.override.yaml`).
+- If the image-baked file is missing or unparsable, the config-volume catalog is used instead with a single warning; startup is never blocked.
+
+Source / non-Docker deployments are unchanged: `config/model-pricing.yaml` (or `.json`) remains the only price source and the dynamic catalog only fills in missing models. An explicit custom config directory (test fixtures, embedded layouts) still reads only that directory and never participates in built-in mode.
+
+See `docs/PRICING_DEFAULTS_COMPAT.md` for the full compatibility matrix (fresh mount, stale seed, user edits, legacy JSON, downgrade) and the SHA-256 allowlist maintenance rules.
+
 ### CORS Allowed Hosts
 
 Configure allowed CORS origins via the `CORS_ALLOWED_HOSTS` environment variable, which maps to the `server.cors` field in the config file. Separate multiple hosts with commas:
