@@ -29,6 +29,12 @@ FROM node:20-slim
 # ports and Docker health checks can reach the service.
 ENV CODEX_PROXY_HOST=0.0.0.0
 
+# Image-baked config defaults (created at the end of this stage). The server
+# reads default files such as model-pricing.yaml straight from here instead of
+# relying on them being seeded into the mounted config volume (#907), so a stale
+# seed can never shadow a newer price table shipped by the image.
+ENV CODEX_PROXY_BUILTIN_DEFAULTS_DIR=/defaults
+
 # Proxy version injected at build time via --build-arg PROXY_VERSION=x.y.z
 # Falls back to package.json at runtime if not set.
 ARG PROXY_VERSION=unknown

@@ -17,6 +17,10 @@ services:
       # - "127.0.0.1:${OLLAMA_BRIDGE_PORT:-11434}:11434"
     volumes:
       - ./data:/app/data
+      # The model price table is NOT seeded into this volume: the image reads its
+      # own /defaults/model-pricing.yaml, so prices follow the image tag. To pin
+      # individual models, create ./config/model-pricing.override.yaml (partial
+      # by model, highest precedence).
       - ./config:/app/config
     restart: unless-stopped
     # Without an explicit memory limit, Node/V8 sizes its default heap off the

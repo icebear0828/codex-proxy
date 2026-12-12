@@ -5,10 +5,12 @@
  * public API price list, not an upstream ChatGPT billing balance.
  */
 
+import { createHash } from "crypto";
 import { existsSync, readFileSync } from "fs";
 import { resolve } from "path";
 import yaml from "js-yaml";
 import { getConfigDir, getDataDir } from "../paths.js";
+import { STOCK_MODEL_PRICING_SHA256 } from "./model-pricing-stock.js";
 
 export interface ModelPricing {
   input_usd_per_million: number;
@@ -22,10 +24,20 @@ export type PricingCatalog = Readonly<Record<string, ModelPricing>>;
 
 const PRICE_FILE_YAML = "model-pricing.yaml";
 const PRICE_FILE_JSON = "model-pricing.json";
+const PRICE_FILE_OVERRIDE_YAML = "model-pricing.override.yaml";
 const PRICE_FILE = PRICE_FILE_YAML;
 const MODEL_SUFFIX_PATTERN = /-(?:fast|flex|max|ultra|persistent|none|minimal|low|medium|high|xhigh)$/;
 
+/**
+ * Directory of image-baked config defaults (Docker images set this to
+ * `/defaults`). When it is set, the shipped pricing catalog is read straight
+ * from the image instead of being seeded into the mounted config volume (#907).
+ */
+export const BUILTIN_DEFAULTS_DIR_ENV = "CODEX_PROXY_BUILTIN_DEFAULTS_DIR";
+
 let dynamicPricingCatalog: PricingCatalog | null = null;
+/** One-shot notice so a stale stock seed is visible in container logs without spam. */
+let reportedStaleStockSeed = false;
 
 export function setDynamicPricingCatalog(catalog: PricingCatalog | null): void {
   dynamicPricingCatalog = catalog;
@@ -76,28 +88,121 @@ function parsePricingMapping(parsed: unknown, sourceFile: string): PricingCatalo
   return createPricingCatalog(entries);
 }
 
+/** Normalize line endings the way stock-release recognition expects: CRLF → LF, nothing else. */
+export function normalizePricingYaml(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+export function hashPricingYaml(text: string): string {
+  return createHash("sha256").update(normalizePricingYaml(text), "utf8").digest("hex");
+}
+
+/**
+ * Whether a pricing YAML body is byte-for-byte a catalog this project shipped.
+ *
+ * Used only in Docker/built-in mode: such a file is an old seed rather than a
+ * user edit, so the image's newer values win. Unknown content is always kept.
+ */
+export function isKnownStockPricingYaml(text: string): boolean {
+  return STOCK_MODEL_PRICING_SHA256.has(hashPricingYaml(text));
+}
+
+function resolveBuiltinDefaultsDir(): string | null {
+  const raw = process.env[BUILTIN_DEFAULTS_DIR_ENV]?.trim();
+  if (!raw) return null;
+  return resolve(raw);
+}
+
+/**
+ * Load the pricing catalog baked into the image (`<defaults>/model-pricing.yaml`).
+ *
+ * A missing or unreadable image default is never fatal: the caller falls back to
+ * the config volume / dynamic catalog exactly as before.
+ */
+function loadBuiltinPricingCatalog(defaultsDir: string): PricingCatalog | null {
+  const builtinPath = resolve(defaultsDir, PRICE_FILE_YAML);
+  if (!existsSync(builtinPath)) return null;
+  try {
+    const parsed: unknown = yaml.load(readFileSync(builtinPath, "utf8"));
+    return parsePricingMapping(parsed, builtinPath);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`[pricing] ignoring unreadable built-in defaults at ${builtinPath}: ${reason}`);
+    return null;
+  }
+}
+
+/**
+ * Resolve the effective pricing catalog.
+ *
+ * Precedence, lowest first (Docker/built-in mode, i.e. `CODEX_PROXY_BUILTIN_DEFAULTS_DIR` set):
+ *
+ *   1. dynamic/cached remote catalog (as before)
+ *   2. image defaults (`<defaults>/model-pricing.yaml`) — the shipped catalog
+ *   3. config-volume `model-pricing.json` / `model-pricing.yaml`, but only when
+ *      its YAML is NOT a recognized stock release (user edits stay authoritative
+ *      for the models they list)
+ *   4. `model-pricing.override.yaml` — explicit, partial by model, wins over all
+ *
+ * Without built-in mode the historical behavior is unchanged: the config-volume
+ * catalog (YAML first, then JSON) overrides the dynamic fallback, and a custom
+ * `configDir` (tests, embedded callers) returns that directory's catalog alone.
+ * An override file is honored in every mode because it can only exist if a user
+ * created it on purpose.
+ */
 export function loadPricingCatalog(configDir = getConfigDir(), dataDir = getDataDir()): PricingCatalog {
-  // 1. Load local catalog from configDir (primary source of truth)
-  let localCatalog: PricingCatalog | null = null;
+  const isDefaultConfigDir = configDir === getConfigDir();
   const yamlPath = resolve(configDir, PRICE_FILE_YAML);
   const jsonPath = resolve(configDir, PRICE_FILE_JSON);
+  const overridePath = resolve(configDir, PRICE_FILE_OVERRIDE_YAML);
 
+  // Image defaults only participate for the live config directory: a custom
+  // configDir (isolated test fixtures, embedded layouts) must keep behaving
+  // exactly as it did before built-in defaults existed.
+  const builtinCatalog = isDefaultConfigDir
+    ? (() => {
+        const dir = resolveBuiltinDefaultsDir();
+        return dir ? loadBuiltinPricingCatalog(dir) : null;
+      })()
+    : null;
+
+  // 1. Load the config-volume catalog: YAML first, then JSON (historical precedence).
+  //    A recognized stock YAML copy is ignored in built-in mode so that a stale
+  //    seed from an older image cannot pin old prices forever.
+  let localCatalog: PricingCatalog | null = null;
   if (existsSync(yamlPath)) {
-    const parsed: unknown = yaml.load(readFileSync(yamlPath, "utf8"));
-    localCatalog = parsePricingMapping(parsed, PRICE_FILE_YAML);
+    const text = readFileSync(yamlPath, "utf8");
+    const isStockRelease = builtinCatalog !== null && isKnownStockPricingYaml(text);
+    if (!isStockRelease) {
+      localCatalog = parsePricingMapping(yaml.load(text), PRICE_FILE_YAML);
+    } else if (!reportedStaleStockSeed) {
+      reportedStaleStockSeed = true;
+      console.info(
+        `[pricing] ${yamlPath} is an unmodified stock catalog from an older release; using the image defaults instead (file left untouched)`,
+      );
+    }
   } else if (existsSync(jsonPath)) {
     const parsed: unknown = JSON.parse(readFileSync(jsonPath, "utf8"));
     localCatalog = parsePricingMapping(parsed, PRICE_FILE_JSON);
-  } else if (configDir !== getConfigDir()) {
-    throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
   }
+
+  // 2. Explicit override file: same schema, may list only the models to pin.
+  const overrideCatalog = existsSync(overridePath)
+    ? parsePricingMapping(yaml.load(readFileSync(overridePath, "utf8")), PRICE_FILE_OVERRIDE_YAML)
+    : null;
 
   // If a custom configDir is passed (e.g. isolated test fixtures), return local directly
-  if (configDir !== getConfigDir()) {
-    return localCatalog ?? createPricingCatalog({});
+  if (!isDefaultConfigDir) {
+    if (!localCatalog && !overrideCatalog) {
+      throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
+    }
+    return createPricingCatalog({
+      ...(localCatalog ?? {}),
+      ...(overrideCatalog ?? {}),
+    });
   }
 
-  // 2. Resolve fallback dynamic/cached catalog
+  // 3. Resolve fallback dynamic/cached catalog
   let fallbackCatalog: PricingCatalog | null = dynamicPricingCatalog;
   if (!fallbackCatalog) {
     const cacheFile = resolve(dataDir, "model-pricing-cache.json");
@@ -111,19 +216,23 @@ export function loadPricingCatalog(configDir = getConfigDir(), dataDir = getData
     }
   }
 
-  // 3. Merge: fallback dynamic catalog fills missing models, but localCatalog ALWAYS overrides
-  if (fallbackCatalog && Object.keys(fallbackCatalog).length > 0) {
-    return createPricingCatalog({
-      ...fallbackCatalog,
-      ...(localCatalog ?? {}),
-    });
+  // 4. Merge lowest → highest: dynamic, image defaults, config volume, override.
+  const hasSource =
+    (fallbackCatalog !== null && Object.keys(fallbackCatalog).length > 0) ||
+    builtinCatalog !== null ||
+    localCatalog !== null ||
+    overrideCatalog !== null;
+
+  if (!hasSource) {
+    throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
   }
 
-  if (localCatalog) {
-    return localCatalog;
-  }
-
-  throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
+  return createPricingCatalog({
+    ...(fallbackCatalog ?? {}),
+    ...(builtinCatalog ?? {}),
+    ...(localCatalog ?? {}),
+    ...(overrideCatalog ?? {}),
+  });
 }
 
 const PRICING_WARN_COOLDOWN_MS = 5 * 60_000;
