@@ -383,6 +383,81 @@ describe("handleDirectRequest error forwarding", () => {
       detail: "direct stream died",
     });
   });
+
+  it("returns HTTP 400 JSON previous_response_not_found on streaming direct requests so clients self-heal", async () => {
+    const notFoundBody = JSON.stringify({
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        param: "previous_response_id",
+        message: "Previous response with id 'resp_direct_old' not found.",
+      },
+    });
+    mockUpstreamCreate = () => Promise.reject(new CodexApiError(400, notFoundBody));
+
+    const app = new Hono();
+    const upstream = createMockUpstream();
+    const req = {
+      ...createDefaultRequest(),
+      isStreaming: true,
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        previous_response_id: "resp_direct_old",
+      },
+    };
+    const fmt = createMockFormatAdapter();
+
+    app.post("/test", (c) => handleDirectRequest({ c, upstream: upstream as never, req, fmt }));
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(fmt.formatStreamError).not.toHaveBeenCalled();
+
+    const body = await res.json();
+    expect(body.error.code).toBe("previous_response_not_found");
+  });
+
+  it("normalizes non-standard upstream previous_response_not_found JSON to code previous_response_not_found on streaming direct requests", async () => {
+    const gatewayBody = JSON.stringify({
+      error: {
+        type: "not_found",
+        code: "not_found",
+        message: "Previous response with id 'resp_gateway_old' not found.",
+      },
+    });
+    mockUpstreamCreate = () => Promise.reject(new CodexApiError(400, gatewayBody));
+
+    const app = new Hono();
+    const upstream = createMockUpstream();
+    const req = {
+      ...createDefaultRequest(),
+      isStreaming: true,
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        previous_response_id: "resp_gateway_old",
+      },
+    };
+    const fmt = createMockFormatAdapter();
+
+    app.post("/test", (c) => handleDirectRequest({ c, upstream: upstream as never, req, fmt }));
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(fmt.formatStreamError).not.toHaveBeenCalled();
+
+    const body = await res.json();
+    expect(body).toEqual({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        param: "previous_response_id",
+        message: "Previous response with id 'resp_gateway_old' not found.",
+      },
+    });
+  });
 });
 
 // ── handleProxyRequest does NOT forward — Codex routes use proxy format ──

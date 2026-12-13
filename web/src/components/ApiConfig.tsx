@@ -23,6 +23,9 @@ const EFFORT_LABELS: Record<string, string> = {
   medium: "Medium",
   high: "High",
   xhigh: "XHigh",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 export function ApiConfig({

@@ -656,4 +656,29 @@ describe("LAN access settings", () => {
     expect((await res.json()).error).toContain("LAN access");
     expect(mutateYaml).not.toHaveBeenCalled();
   });
+
+  it.each(["max", "ultra", "persistent"])("accepts default_reasoning_effort %s in POST /admin/general-settings", async (effort) => {
+    const res = await makeApp().request("/admin/general-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ default_reasoning_effort: effort }),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.success).toBe(true);
+    const mutate = vi.mocked(mutateYaml).mock.calls[0]?.[1];
+    const localConfig: Record<string, unknown> = {};
+    mutate?.(localConfig);
+    expect(localConfig).toEqual({ model: { default_reasoning_effort: effort } });
+  });
+
+  it("rejects unknown default_reasoning_effort in POST /admin/general-settings", async () => {
+    const res = await makeApp().request("/admin/general-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ default_reasoning_effort: "banana" }),
+    });
+    expect(res.status).toBe(400);
+    expect(mutateYaml).not.toHaveBeenCalled();
+  });
 });

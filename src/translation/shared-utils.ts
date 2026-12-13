@@ -100,6 +100,7 @@ const REASONING_EFFORT_RANK: Readonly<Record<string, number>> = {
   xhigh: 5,
   max: 6,
   ultra: 7,
+  persistent: 8,
 };
 
 /**
@@ -457,4 +458,7 @@ export const REASONING_EFFORT_BUDGET: Record<string, number> = {
   medium: 8192,
   high: 16000,
   xhigh: 32000,
+  max: 32000,
+  ultra: 32000,
+  persistent: 32000,
 };

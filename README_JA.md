@@ -258,20 +258,23 @@ AI からストリーミング応答が返ってくれば正常に動作して�
 
 | モデル ID | 推論レベル | 現在のコンテキスト | 最大コンテキスト | 最大出力 | 出力種別 | 説明 |
 |-----------|------------|-------------------|------------------|----------|----------|------|
-| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | GPT-6.1 最新のワークホース：コーディングと日常タスク（デフォルト） |
-| `gpt-6-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | GPT-6 フロンティア flagship：高度な推論とエンドツーエンドの Agent コーディング（`gpt-6` はエイリアス） |
-| `gpt-6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | 前世代 GPT-6 ワークホースモデル |
+| `gpt-6.3-astra` | low / medium / high / xhigh / max / ultra / persistent | 272,000 | 872,000 | 128,000 | テキスト | GPT-6.3 最新フラッグシップ：最も高性能で直感的なモデル（デフォルト；`gpt-6.3` はエイリアス；音声入力対応） |
+| `gpt-6.2-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | テキスト | GPT-6.2 高速ワークホース：コーディングと日常タスク（`gpt-6.2` はエイリアス；画像生成ホストのデフォルト） |
+| `gpt-6.2-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | 前世代 GPT-6.2 複雑なコーディング・専門業務向けモデル |
+| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | テキスト | GPT-6.1 Terra：視覚理解とコンピュータ操作に優れた高効率モデル |
+| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | テキスト | 前世代 GPT-6.1 コーディング・日常タスク向けワークホース |
+| `gpt-6-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | GPT-6 高度な推論とエンドツーエンドの Agent コーディング向け（`gpt-6` はエイリアス） |
+| `gpt-6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | レガシー GPT-6 ワークホースモデル |
 | `gpt-6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | テキスト | 高速で経済的、軽量タスク向け |
-| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | GPT-5.6 フラッグシップ：高度な推論とコーディング（`gpt-5.6` はエイリアス） |
-| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | テキスト | GPT-6.1 Terra Codex モデル |
-| `gpt-5.6-terra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | GPT-5.6 知能とコストのバランスモデル |
-| `gpt-5.6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | テキスト | GPT-5.6 高コストパフォーマンス / 高スループット |
-| `gpt-5.5` | low / medium / high / xhigh | 272,000 | 272,000 | 128,000 | テキスト | 複雑なコーディング、研究、実践的ワークフロー向け |
+| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | レガシー GPT-5.6 モデル（`gpt-5.6` はエイリアス） |
+| `gpt-5.6-terra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | テキスト | レガシー GPT-5.6 知能とコストのバランスモデル |
+| `gpt-5.6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | テキスト | レガシー GPT-5.6 高コストパフォーマンス / 高スループット |
+| `gpt-5.5` | low / medium / high / xhigh | 272,000 | 272,000 | 128,000 | テキスト | レガシーコーディングモデル |
 | `gpt-oss-120b` | low / medium / high | 131,072 | — | — | テキスト | オープンソース 120B モデル |
 | `gpt-oss-20b` | low / medium / high | 131,072 | — | — | テキスト | オープンソース 20B モデル |
 | `gpt-image-2` | — | — | — | — | 画像 | 画像生成ツールバックエンド（`image_generation` 経由で呼び出し） |
 
-> **サフィックス**：任意のチャットモデル名の末尾に `-fast` を付与すると Fast モード、`-high`/`-low`/`-max`/`-ultra` で推論レベルを切り替えられます（例: `gpt-5.6-sol-fast`、`gpt-5.6-sol-high-fast`、`gpt-5.6-sol-max`、`gpt-5.6-sol-ultra`）。画像モデル（`gpt-image-2`）はサフィックスに対応していません。
+> **サフィックス**：任意のチャットモデル名の末尾に `-fast` を付与すると Fast モード、`-high`/`-low`/`-max`/`-ultra`/`-persistent` で推論レベルを切り替えられます（例: `gpt-6.3-astra-fast`、`gpt-6.3-astra-persistent`、`gpt-6.2-sol-high-fast`、`gpt-6.2-sol-max`）。画像モデル（`gpt-image-2`）はサフィックスに対応していません。
 >
 > **Plan Routing**：プラン別（free/plus/team/business）のアカウントは、ログインアカウントに対応する Codex バックエンドが返した利用可能なモデルへ自動ルーティングされます。過去の Plus 専用テーブルに縛られず柔軟に解釈してください。モデル一覧はバックエンドから動的に取得・自動同期されます。ダッシュボードや `/v1/models/catalog` に表示されているモデルは、リクエストの `model` として利用可能です。
 >
@@ -311,7 +314,7 @@ curl -N http://localhost:8080/v1/responses \
 
 ## 🔗 クライアント設定
 
-> すべてのクライアントで使用する API Key はコントロールパネル（`http://localhost:8080`）から取得してください。モデル名には具体的な ID（デフォルト: `gpt-6.1-sol`）または任意の [利用可能なモデル](#-利用可能なモデル) ID を入力します。
+> すべてのクライアントで使用する API Key はコントロールパネル（`http://localhost:8080`）から取得してください。モデル名には具体的な ID（デフォルト: `gpt-6.3-astra`）または任意の [利用可能なモデル](#-利用可能なモデル) ID を入力します。
 
 <details>
 <summary><h3>Claude Code (CLI)</h3></summary>

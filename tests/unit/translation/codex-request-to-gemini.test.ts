@@ -214,4 +214,12 @@ describe("Codex to Gemini tool translation", () => {
       type: "OBJECT", properties: { child: { type: "OBJECT" } },
     });
   });
+
+  it.each(["max", "ultra", "persistent"])("maps %s reasoning effort to 32000 thinkingBudget", (effort) => {
+    const body = translateCodexToGeminiRequest({
+      ...request([{ role: "user", content: "think deeply" }]),
+      reasoning: { effort },
+    });
+    expect(body.generationConfig?.thinkingConfig?.thinkingBudget).toBe(32000);
+  });
 });

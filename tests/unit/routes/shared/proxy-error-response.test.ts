@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import {
   buildAccountExhaustionDetail,
   respondWithNoAccount,
+  respondWithPreviousResponseNotFound,
   respondWithProxyError,
 } from "@src/routes/shared/proxy-error-response.js";
 import type { ProxyRequest } from "@src/routes/shared/proxy-handler-types.js";
@@ -157,5 +158,26 @@ describe("proxy error response helpers", () => {
       "No available accounts. All accounts are expired or rate-limited.",
     );
     expect(fmt.formatNoAccount).not.toHaveBeenCalled();
+  });
+
+  it("formats previous_response_not_found as HTTP 400 JSON with OpenAI error code", async () => {
+    const app = new Hono();
+    app.get("/prev-not-found", (c) => respondWithPreviousResponseNotFound({
+      c,
+      previousResponseId: "resp_stale_123",
+    }));
+
+    const res = await app.request("/prev-not-found");
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        code: "previous_response_not_found",
+        param: "previous_response_id",
+        message: "Previous response with id 'resp_stale_123' not found.",
+      },
+    });
   });
 });

@@ -380,7 +380,7 @@ export function GeneralSettings({ layoutMode, onLayoutModeChange, isDesktop = fa
               value={displayDefaultModel}
               onInput={(e) => setDraftDefaultModel((e.target as HTMLInputElement).value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleSaveDefaultModel(); }}
-              placeholder="gpt-6.1-sol"
+              placeholder="gpt-6.3-astra"
             />
           </SettingItemControl>
 
@@ -403,7 +403,7 @@ export function GeneralSettings({ layoutMode, onLayoutModeChange, isDesktop = fa
               list="image-host-model-allowed-models"
               onInput={(e) => setDraftImageHostModel((e.target as HTMLInputElement).value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleSaveImageHostModel(); }}
-              placeholder="gpt-6.1-sol"
+              placeholder="gpt-6.2-sol"
             />
             <datalist id="image-host-model-allowed-models">
               {currentImageHostModelAllowedModels.map((model: string) => <option key={model} value={model} />)}
@@ -431,6 +431,9 @@ export function GeneralSettings({ layoutMode, onLayoutModeChange, isDesktop = fa
               <option value="medium">medium</option>
               <option value="high">high</option>
               <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+              <option value="ultra">ultra</option>
+              <option value="persistent">persistent</option>
             </select>
           </SettingItemControl>
 

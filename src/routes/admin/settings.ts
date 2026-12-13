@@ -231,7 +231,7 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
     }
 
     if (body.default_reasoning_effort !== undefined) {
-      const validEfforts = ["low", "medium", "high", "xhigh"];
+      const validEfforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
       if (
         body.default_reasoning_effort !== null &&
         !validEfforts.includes(body.default_reasoning_effort)

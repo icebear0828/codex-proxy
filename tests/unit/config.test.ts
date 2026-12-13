@@ -36,7 +36,7 @@ client:
   arch: "arm64"
   chromium_version: "136"
 model:
-  default: "gpt-6.1-sol"
+  default: "gpt-6.3-astra"
   default_reasoning_effort: null
   default_service_tier: null
   suppress_desktop_directives: true
@@ -92,7 +92,8 @@ describe("config", () => {
     const config = loadConfig("/tmp/test-config");
     expect(config.api.base_url).toBe("https://chatgpt.com/backend-api");
     expect(config.server.port).toBe(8080);
-    expect(config.model.default).toBe("gpt-6.1-sol");
+    expect(config.model.default).toBe("gpt-6.3-astra");
+    expect(config.model.image_host_model).toBe("gpt-6.2-sol");
     expect(config.usage_stats.snapshot_interval_minutes).toBe(5);
     expect(config.usage_stats.history_retention_days).toBeNull();
   });

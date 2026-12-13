@@ -17,7 +17,7 @@ vi.mock("@src/config.js", () => ({
   })),
 }));
 
-import { budgetToEffort, buildInstructions, clampReasoningEffortToModel, isRecognizedReasoningEffort } from "@src/translation/shared-utils.js";
+import { budgetToEffort, buildInstructions, clampReasoningEffortToModel, isRecognizedReasoningEffort, REASONING_EFFORT_BUDGET } from "@src/translation/shared-utils.js";
 import { getConfig } from "@src/config.js";
 import type { CodexModelInfo } from "@src/models/model-store.js";
 
@@ -103,7 +103,7 @@ describe("budgetToEffort additional edge cases", () => {
 
 describe("isRecognizedReasoningEffort", () => {
   it("recognizes every known level", () => {
-    for (const e of ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]) {
+    for (const e of ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]) {
       expect(isRecognizedReasoningEffort(e)).toBe(true);
     }
   });
@@ -181,6 +181,22 @@ describe("clampReasoningEffortToModel", () => {
     const result = clampReasoningEffortToModel("max", model(["low", "medium", "high", "xhigh", "max", "ultra"]));
     expect(result.clamped).toBe(false);
     expect(result.effort).toBe("max");
+  });
+
+  it("passes through persistent when supported and clamps to ultra when unsupported", () => {
+    const supported = clampReasoningEffortToModel("persistent", model(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]));
+    expect(supported.clamped).toBe(false);
+    expect(supported.effort).toBe("persistent");
+
+    const clamped = clampReasoningEffortToModel("persistent", model(["low", "medium", "high", "xhigh", "max", "ultra"]));
+    expect(clamped.clamped).toBe(true);
+    expect(clamped.effort).toBe("ultra");
+  });
+
+  it("maps max, ultra, and persistent reasoning budgets to 32000 instead of falling back", () => {
+    expect(REASONING_EFFORT_BUDGET.max).toBe(32000);
+    expect(REASONING_EFFORT_BUDGET.ultra).toBe(32000);
+    expect(REASONING_EFFORT_BUDGET.persistent).toBe(32000);
   });
 
   it("passes through unchanged when modelInfo is undefined", () => {

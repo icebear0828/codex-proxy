@@ -42,8 +42,24 @@ function safeStringify(value: unknown): string {
   }
 }
 
-function isReasoningEffort(value: unknown): value is "low" | "medium" | "high" | "xhigh" {
-  return value === "low" || value === "medium" || value === "high" || value === "xhigh";
+const REASONING_EFFORT_VALUES = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+  "persistent",
+] as const;
+
+type ReasoningEffort = (typeof REASONING_EFFORT_VALUES)[number];
+
+const REASONING_EFFORT_SET: ReadonlySet<string> = new Set(REASONING_EFFORT_VALUES);
+
+function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && REASONING_EFFORT_SET.has(value);
 }
 
 function isChatRole(value: unknown): value is "system" | "developer" | "user" | "assistant" | "tool" | "function" {
@@ -357,7 +373,7 @@ const ChatCompletionRequestObjectSchema = z.object({
   stop: z.union([z.string(), z.array(z.string())]).optional(),
   user: z.string().optional(),
   // Codex-specific extensions
-  reasoning_effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+  reasoning_effort: z.enum(REASONING_EFFORT_VALUES).optional(),
   service_tier: ServiceTierSchema.nullable().optional(),
   // New tool format. In addition to function tools, accept hosted web search
   // tools so OpenAI-compatible clients can ask Codex to search natively.

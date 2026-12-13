@@ -169,6 +169,34 @@ function appendReplayArtifacts(
   target.push(...sanitizeReasoningReplayItems(candidates));
 }
 
+/**
+ * OpenAI Responses SSE `error` events place `code`, `message`, and `param` at
+ * the top level, whereas Codex backend frames often nest them inside
+ * `error: { ... }`. Mirror missing top-level fields from `data.error` so strict
+ * OpenAI SDK / VS Code Copilot parsers never report an empty error event while
+ * keeping the nested `error` object intact for codex-rs / CAPI consumers (#903).
+ */
+function normalizePassthroughEventData(event: string, data: unknown): unknown {
+  if (event !== "error" || !isRecord(data) || !isRecord(data.error)) {
+    return data;
+  }
+  const nested = data.error;
+  const needsCode = typeof data.code !== "string" && typeof nested.code === "string";
+  const needsMessage = typeof data.message !== "string" && typeof nested.message === "string";
+  const needsParam = data.param === undefined && typeof nested.param === "string";
+  const needsType = typeof data.type !== "string";
+  if (!needsCode && !needsMessage && !needsParam && !needsType) {
+    return data;
+  }
+  return {
+    ...data,
+    ...(needsType ? { type: "error" } : {}),
+    ...(needsCode ? { code: nested.code } : {}),
+    ...(needsMessage ? { message: nested.message } : {}),
+    ...(needsParam ? { param: nested.param } : {}),
+  };
+}
+
 // ── Stream passthrough ────────────────────────────────────────────
 
 export async function* streamPassthrough(
@@ -308,7 +336,7 @@ export async function* streamPassthrough(
         }
       }
 
-      yield `event: ${raw.event}\ndata: ${JSON.stringify(raw.data)}\n\n`;
+      yield `event: ${raw.event}\ndata: ${JSON.stringify(normalizePassthroughEventData(raw.event, raw.data))}\n\n`;
 
       if (raw.event === "response.output_item.done") {
         const data = raw.data;

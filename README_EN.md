@@ -259,20 +259,23 @@ If you see streaming AI text, the setup is working. If you get 401, double-check
 
 | Model ID | Reasoning | Current context | Max context | Max output | Output | Description |
 |----------|-----------|-----------------|-------------|------------|--------|-------------|
-| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | GPT-6.1 latest workhorse for coding and everyday tasks (default) |
+| `gpt-6.3-astra` | low / medium / high / xhigh / max / ultra / persistent | 272,000 | 872,000 | 128,000 | text | GPT-6.3 flagship: most capable & intuitive model (default; `gpt-6.3` alias; audio input) |
+| `gpt-6.2-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | text | GPT-6.2 fast workhorse for coding and everyday work (`gpt-6.2` alias; default image host) |
+| `gpt-6.2-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | Previous-generation GPT-6.2 model for complex coding and professional work |
+| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | text | GPT-6.1 Terra: efficient model for visual understanding and computer use |
+| `gpt-6.1-sol` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | text | Previous-generation GPT-6.1 workhorse for coding and everyday tasks |
 | `gpt-6-astra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | GPT-6 frontier flagship for complex reasoning & coding (`gpt-6` is an alias) |
-| `gpt-6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | Previous-generation GPT-6 workhorse |
+| `gpt-6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | Legacy GPT-6 workhorse |
 | `gpt-6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | text | Fast and economical for lightweight tasks |
-| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | GPT-5.6 flagship for complex reasoning & coding (`gpt-5.6` is an alias) |
-| `gpt-6.1-terra` | low / medium / high / xhigh / max / ultra | 500,000 | 872,000 | 128,000 | text | GPT-6.1 Terra Codex model |
-| `gpt-5.6-terra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | GPT-5.6 balanced intelligence and cost |
-| `gpt-5.6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | text | GPT-5.6 cost-efficient / high-throughput |
-| `gpt-5.5` | low / medium / high / xhigh | 272,000 | 272,000 | 128,000 | text | Complex coding, research, and real-world work |
+| `gpt-5.6-sol` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | Legacy GPT-5.6 model for coding & everyday work (`gpt-5.6` is an alias) |
+| `gpt-5.6-terra` | low / medium / high / xhigh / max / ultra | 272,000 | 872,000 | 128,000 | text | Legacy GPT-5.6 balanced intelligence and cost |
+| `gpt-5.6-luna` | low / medium / high / xhigh / max | 272,000 | 872,000 | 128,000 | text | Legacy GPT-5.6 cost-efficient / high-throughput |
+| `gpt-5.5` | low / medium / high / xhigh | 272,000 | 272,000 | 128,000 | text | Legacy coding model |
 | `gpt-oss-120b` | low / medium / high | 131,072 | — | — | text | Open-source 120B model |
 | `gpt-oss-20b` | low / medium / high | 131,072 | — | — | text | Open-source 20B model |
 | `gpt-image-2` | — | — | — | — | image | Image-generation tool backend, invoked via `image_generation` |
 
-> **Suffixes**: Append `-fast` to any chat model for Fast mode, and `-high`/`-low`/`-max`/`-ultra` for reasoning effort. E.g. `gpt-5.6-sol-fast`, `gpt-5.6-sol-high-fast`, `gpt-5.6-sol-max`, `gpt-5.6-sol-ultra`. The image model (`gpt-image-2`) does not take suffixes.
+> **Suffixes**: Append `-fast` to any chat model for Fast mode, and `-high`/`-low`/`-max`/`-ultra`/`-persistent` for reasoning effort. E.g. `gpt-6.3-astra-fast`, `gpt-6.3-astra-persistent`, `gpt-6.2-sol-high-fast`, `gpt-6.2-sol-max`. The image model (`gpt-image-2`) does not take suffixes.
 >
 > **Plan Routing**: Accounts on different plans auto-route to the models returned for that account by the Codex backend. Do not treat old Plus-only notes as fixed model access rules. Models are dynamically fetched and auto-synced; if a model appears in the Dashboard or `/v1/models/catalog`, it can be used as the request `model`.
 >
@@ -310,7 +313,7 @@ In the stream, the `image_generation_call` item's `result` field is a base64-enc
 
 ## 🔗 Client Setup
 
-> Get your API Key from the dashboard (`http://localhost:8080`). Use a concrete model ID (default `gpt-6.1-sol`) or any [model ID](#-available-models) as the model name.
+> Get your API Key from the dashboard (`http://localhost:8080`). Use a concrete model ID (default `gpt-6.3-astra`) or any [model ID](#-available-models) as the model name.
 
 ### Claude Code (CLI)
 

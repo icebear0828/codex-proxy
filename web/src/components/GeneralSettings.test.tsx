@@ -182,3 +182,18 @@ describe("desktop LAN access", () => {
     expect(screen.queryByText("lanAccessActive")).toBeNull();
   });
 });
+
+describe("GeneralSettings - model defaults and reasoning efforts", () => {
+  it("renders GPT-6.3/6.2 placeholders and max/ultra/persistent reasoning options", () => {
+    render(<GeneralSettings />);
+    fireEvent.click(screen.getByText("generalSettings"));
+
+    expect(screen.getByPlaceholderText("gpt-6.3-astra")).toBeTruthy();
+    expect(screen.getByPlaceholderText("gpt-6.2-sol")).toBeTruthy();
+
+    const options = Array.from(document.querySelectorAll("option")).map((o) => o.getAttribute("value"));
+    expect(options).toContain("max");
+    expect(options).toContain("ultra");
+    expect(options).toContain("persistent");
+  });
+});

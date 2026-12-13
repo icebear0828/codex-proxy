@@ -8,6 +8,7 @@
 import type { StatusCode } from "hono/utils/http-status";
 import { stream } from "hono/streaming";
 import { CodexApiError, PreviousResponseWebSocketError } from "../../proxy/codex-api.js";
+import { isPreviousResponseNotFoundError } from "../../proxy/error-classification.js";
 import type { UpstreamAdapter } from "../../proxy/upstream-adapter.js";
 import { randomUUID } from "crypto";
 import { enqueueLogEntry, updateLogEntry } from "../../logs/entry.js";
@@ -19,6 +20,7 @@ import { streamResponse } from "./response-processor.js";
 import { toErrorStatus } from "./proxy-error-handler.js";
 import type { HandleDirectRequestOptions, ProxyRequest } from "./proxy-handler-types.js";
 import { canReturnStreamError, streamErrorResponse } from "./stream-error-response.js";
+import { respondWithPreviousResponseNotFound } from "./proxy-error-response.js";
 import { recordClientKeyUsage, upstreamModelOf } from "./proxy-handler-utils.js";
 import { extractPolicyErrorCode, isPolicyRejection } from "../../proxy/policy-rejection.js";
 import { peekConversationQuarantine, recordConversationQuarantine } from "../../proxy/conversation-quarantine.js";
@@ -223,6 +225,25 @@ export async function handleDirectRequest(options: HandleDirectRequestOptions): 
       },
     });
     if (err instanceof CodexApiError) {
+      if (isPreviousResponseNotFoundError(err)) {
+        try {
+          const parsed: unknown = JSON.parse(err.body);
+          if (parsed && typeof parsed === "object") {
+            const obj = parsed as Record<string, unknown>;
+            const nested = obj.error && typeof obj.error === "object"
+              ? (obj.error as Record<string, unknown>)
+              : undefined;
+            if (nested?.code === "previous_response_not_found" || obj.code === "previous_response_not_found") {
+              c.status(400);
+              return c.json(parsed);
+            }
+          }
+        } catch { /* non-JSON body: fall through to normalized envelope */ }
+        return respondWithPreviousResponseNotFound({
+          c,
+          previousResponseId: req.codexRequest.previous_response_id ?? "unknown",
+        });
+      }
       const code = toErrorStatus(err.status) as StatusCode;
       c.status(code);
       if (code === 429) {

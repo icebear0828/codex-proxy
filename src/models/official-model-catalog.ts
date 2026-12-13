@@ -60,6 +60,11 @@ interface RawOfficialModel {
   supported_in_api?: unknown;
   priority?: unknown;
   upgrade?: unknown;
+  minimal_client_version?: unknown;
+  supports_image_detail_original?: unknown;
+  use_responses_lite?: unknown;
+  supports_reasoning_effort_updates?: unknown;
+  node_repl_auto_review_required?: unknown;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -121,6 +126,21 @@ function mapOfficialModel(raw: RawOfficialModel): CodexModelInfo | null {
   if (typeof raw.visibility === "string") model.visibility = raw.visibility;
   const priority = optionalNumber(raw.priority);
   if (priority !== undefined) model.priority = priority;
+  if (typeof raw.minimal_client_version === "string" && raw.minimal_client_version.trim()) {
+    model.minimalClientVersion = raw.minimal_client_version.trim();
+  }
+  if (typeof raw.supports_image_detail_original === "boolean") {
+    model.supportsImageDetailOriginal = raw.supports_image_detail_original;
+  }
+  if (typeof raw.use_responses_lite === "boolean") {
+    model.useResponsesLite = raw.use_responses_lite;
+  }
+  if (typeof raw.supports_reasoning_effort_updates === "boolean") {
+    model.supportsReasoningEffortUpdates = raw.supports_reasoning_effort_updates;
+  }
+  if (typeof raw.node_repl_auto_review_required === "boolean") {
+    model.nodeReplAutoReviewRequired = raw.node_repl_auto_review_required;
+  }
 
   return model;
 }
@@ -154,6 +174,21 @@ export function toBackendModelEntries(models: CodexModelInfo[]): BackendModelEnt
     if (typeof m.visibility === "string") entry.visibility = m.visibility;
     if (typeof m.priority === "number") entry.priority = m.priority;
     if (typeof m.supportedInApi === "boolean") entry.supported_in_api = m.supportedInApi;
+    if (typeof m.minimalClientVersion === "string" && m.minimalClientVersion.trim()) {
+      entry.minimal_client_version = m.minimalClientVersion.trim();
+    }
+    if (typeof m.supportsImageDetailOriginal === "boolean") {
+      entry.supports_image_detail_original = m.supportsImageDetailOriginal;
+    }
+    if (typeof m.useResponsesLite === "boolean") {
+      entry.use_responses_lite = m.useResponsesLite;
+    }
+    if (typeof m.supportsReasoningEffortUpdates === "boolean") {
+      entry.supports_reasoning_effort_updates = m.supportsReasoningEffortUpdates;
+    }
+    if (typeof m.nodeReplAutoReviewRequired === "boolean") {
+      entry.node_repl_auto_review_required = m.nodeReplAutoReviewRequired;
+    }
     return entry;
   });
 }

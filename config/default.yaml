@@ -4,18 +4,18 @@ api:
 client:
   profile: codex_cli
   originator: codex_cli_rs
-  app_version: 26.1007.41230
-  build_number: "20324"
+  app_version: 26.1209.21633
+  build_number: "38623"
   platform: darwin
   arch: arm64
   chromium_version: "146"
 
 model:
-  default: gpt-6.1-sol
+  default: gpt-6.3-astra
   # Codex host model for POST /v1/images/generations. The client-facing
   # gpt-image-2 identifier only means "generate an image" — it is never
   # sent upstream as the chat model itself.
-  image_host_model: gpt-5.5
+  image_host_model: gpt-6.2-sol
   default_reasoning_effort: null
   default_service_tier: null
   # Optional forced service tier per OAuth model, overriding client preferences.

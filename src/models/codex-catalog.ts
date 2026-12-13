@@ -66,7 +66,7 @@ export function toCodexCatalogEntry(info: CodexModelInfo) {
     truncation_policy: info.truncationPolicyLimit !== undefined
       ? { mode: info.truncationPolicyMode ?? "tokens", limit: info.truncationPolicyLimit }
       : FALLBACK_TRUNCATION,
-    supports_image_detail_original: false,
+    supports_image_detail_original: info.supportsImageDetailOriginal ?? false,
     context_window: info.contextWindow ?? null,
     max_context_window: info.maxContextWindow ?? null,
     auto_compact_token_limit: info.autoCompactTokenLimit ?? null,
@@ -76,10 +76,10 @@ export function toCodexCatalogEntry(info: CodexModelInfo) {
     input_modalities: info.inputModalities ?? ["text", "image"],
     supports_search_tool: info.supportsSearchTool ?? false,
     supports_experimental_context: false,
-    use_responses_lite: false,
-    supports_reasoning_effort_updates: false,
+    use_responses_lite: info.useResponsesLite ?? false,
+    supports_reasoning_effort_updates: info.supportsReasoningEffortUpdates ?? false,
     guardian: null,
-    node_repl_auto_review_required: false,
+    node_repl_auto_review_required: info.nodeReplAutoReviewRequired ?? false,
     node_repl_disabled: false,
     auto_review_model_override: null,
     model_specialty: info.modelSpecialty ?? null,

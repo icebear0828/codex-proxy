@@ -7,6 +7,7 @@
  */
 
 import { CodexApiError, PreviousResponseWebSocketError } from "../../proxy/codex-api.js";
+import type { PreviousResponseContinuityReason } from "../../proxy/codex-types.js";
 import {
   isPreviousResponseNotFoundError,
   isUnansweredFunctionCallError,
@@ -23,31 +24,41 @@ export interface RetryState {
   /** True when the downstream client supplied previous_response_id explicitly.
    *  The proxy has no guaranteed full transcript for this request. */
   explicitPreviousResponseId?: boolean;
-  /** One-shot guard: the explicit-chain dead-owner reconnect was already
-   *  tried for this request. */
-  deadOwnerReconnectDone?: boolean;
 }
+
+export type ExplicitPreviousResponseNotFoundReason =
+  | PreviousResponseContinuityReason
+  | "upstream_not_found";
 
 export type RetryAction =
   | { type: "policy_rejected"; message: string }
   | { type: "implicit_resume_replay" }
-  | { type: "dead_owner_reconnect" }
+  | {
+      type: "explicit_previous_response_not_found";
+      previousResponseId: string;
+      reason: ExplicitPreviousResponseNotFoundReason;
+    }
   | { type: "strip_and_retry"; kind: "previous_response_not_found" | "unanswered_function_call" }
   | { type: "error_handler_decides" }
   | { type: "not_codex_error" };
 
-/** Continuity reasons where the local pool lost or failed the owning
- *  WebSocket, but the upstream response chain may still be intact (the
- *  response typically completed before the pooled connection was lost).
- *  The same request can then be retried once on a fresh recovery WS and
- *  upstream adjudicates the id. "busy" is a live sibling branch and
- *  account_mismatch / disabled / no_key are deliberate cross-account
- *  fail-closed guards — those must keep failing closed. */
-const DEAD_OWNER_RECONNECT_REASONS = new Set([
+/** Continuity reasons where the physical WebSocket owning an explicit
+ *  `previous_response_id` is permanently unavailable on this `store: false`
+ *  backend (or belongs to a different account). Opening a fresh WS with the
+ *  old ID cannot restore connection-local state, and returning 502/SSE traps
+ *  clients like VS Code Copilot in a permanent retry loop (#903). Returning
+ *  HTTP 400 JSON `previous_response_not_found` lets the client clear its
+ *  stateful marker and resend full conversation history automatically.
+ *
+ *  "busy" (live sibling branch), "disabled", "no_key", and undefined stay
+ *  fail-closed via `error_handler_decides`. */
+const UNRECOVERABLE_PREVIOUS_RESPONSE_REASONS: ReadonlySet<PreviousResponseContinuityReason> = new Set([
   "missing_owner",
   "dead",
   "expired",
   "transport",
+  "account_mismatch",
+  "no_context",
 ]);
 
 // ── Classifier ────────────────────────────────────────────────────
@@ -58,17 +69,16 @@ const DEAD_OWNER_RECONNECT_REASONS = new Set([
  * Priority order:
  *   0. Policy rejection (never retry — see below)
  *   1. Implicit resume replay (WebSocket failures on resumed connections)
- *   2. Explicit-chain dead-owner reconnect (stale owner, chain may live upstream)
- *   3. Strip previous_response_id (stale session references)
+ *   2. Explicit previous_response_not_found (unrecoverable owner or upstream 400)
+ *   3. Strip previous_response_id (stale implicit session references)
  *   4. Error handler (429/4xx/5xx → fallback account or respond)
  *
  * This is a pure function — no side effects. The caller applies the decision.
  *
  * Priority 0 is checked before everything else on purpose. A safety-policy
- * rejection is a function of the content, so *every* retry path below is
- * guaranteed to fail and to report another violation upstream: replaying full
- * input (1), reconnecting the chain (2), stripping `previous_response_id` (3)
- * and rotating to another account (4) all resend the same rejected content.
+ * rejection is a function of the content, so *every* path below must stay
+ * guarded: replaying full input (1), reporting explicit previous_response_not_found
+ * (2), stripping `previous_response_id` (3), and rotating to another account (4).
  * Guarding only path 4 would leave the other three live. `isPolicyRejection`
  * consults config (disabled by default), which is the one impurity here.
  */
@@ -91,19 +101,30 @@ export function classifyRetryAction(
     return { type: "implicit_resume_replay" };
   }
 
-  // Priority 2: the pooled WS owning an explicit previous_response_id died
-  // locally (evicted after a 1006, expired, or failed transport) while the
-  // response chain is likely still valid upstream. Retry the same request
-  // once on a fresh recovery WS instead of failing the conversation closed.
-  if (
-    !state.deadOwnerReconnectDone &&
-    state.explicitPreviousResponseId &&
-    state.previousResponseId &&
-    err instanceof PreviousResponseWebSocketError &&
-    err.continuityReason !== undefined &&
-    DEAD_OWNER_RECONNECT_REASONS.has(err.continuityReason)
-  ) {
-    return { type: "dead_owner_reconnect" };
+  // Priority 2: explicit previous_response_id can no longer be continued
+  // (owning physical WS is gone/mismatched on this store=false backend, or
+  // upstream explicitly rejected the ID). Surface a standard OpenAI 400 JSON
+  // `previous_response_not_found` so clients drop the stale marker and replay
+  // full history instead of looping on 502/SSE errors (#903).
+  if (state.explicitPreviousResponseId && state.previousResponseId) {
+    if (
+      err instanceof PreviousResponseWebSocketError &&
+      err.continuityReason !== undefined &&
+      UNRECOVERABLE_PREVIOUS_RESPONSE_REASONS.has(err.continuityReason)
+    ) {
+      return {
+        type: "explicit_previous_response_not_found",
+        previousResponseId: state.previousResponseId,
+        reason: err.continuityReason,
+      };
+    }
+    if (isPreviousResponseNotFoundError(err)) {
+      return {
+        type: "explicit_previous_response_not_found",
+        previousResponseId: state.previousResponseId,
+        reason: "upstream_not_found",
+      };
+    }
   }
 
   // Priority 3: strip stale implicit previous_response_id (only once).

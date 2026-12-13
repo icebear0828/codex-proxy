@@ -14,6 +14,8 @@ export interface OllamaBridgeOptions {
 interface ModelInfo {
   id: string;
   displayName?: string;
+  contextWindow?: number;
+  maxContextWindow?: number;
   inputModalities?: string[];
   supportedReasoningEfforts?: Array<{ reasoningEffort: string }>;
   defaultReasoningEffort?: string | null;
@@ -54,11 +56,16 @@ class OllamaBridgeError extends Error {
 }
 
 const CONTEXT_WINDOW_OVERRIDES = new Map<string, number>([
-  // GPT-6 family (GA 2026-09-03) — context windows follow the official
-  // catalog: 272,000 tokens, except gpt-6.1-terra at 500,000.
+  // GPT-6 family — fallback context windows when upstream /v1/models/:id/info
+  // does not report contextWindow explicitly.
+  ["gpt-6.3-astra", 272000],
+  ["gpt-6.3", 272000],
+  ["gpt-6.2-sol", 500000],
+  ["gpt-6.2", 500000],
+  ["gpt-6.2-astra", 272000],
   ["gpt-6-astra", 272000],
   ["gpt-6", 272000],
-  ["gpt-6.1-sol", 272000],
+  ["gpt-6.1-sol", 500000],
   ["gpt-6.1-terra", 500000],
   ["gpt-6-sol", 272000],
   ["gpt-6-luna", 272000],
@@ -142,7 +149,10 @@ function modelDetails(modelId: string) {
   };
 }
 
-function inferContextWindow(modelId: string): number {
+function inferContextWindow(modelId: string, info?: ModelInfo): number {
+  if (typeof info?.contextWindow === "number" && Number.isFinite(info.contextWindow) && info.contextWindow > 0) {
+    return info.contextWindow;
+  }
   return CONTEXT_WINDOW_OVERRIDES.get(modelId) ?? 131072;
 }
 
@@ -230,9 +240,17 @@ function parseModelInfo(value: unknown): ModelInfo {
         .map((item) => ({ reasoningEffort: getString(item.reasoningEffort) ?? "" }))
         .filter((item) => item.reasoningEffort)
     : undefined;
+  const contextWindow = typeof raw.contextWindow === "number" && Number.isFinite(raw.contextWindow) && raw.contextWindow > 0
+    ? raw.contextWindow
+    : undefined;
+  const maxContextWindow = typeof raw.maxContextWindow === "number" && Number.isFinite(raw.maxContextWindow) && raw.maxContextWindow > 0
+    ? raw.maxContextWindow
+    : undefined;
   return {
     id,
     displayName: getString(raw.displayName),
+    contextWindow,
+    maxContextWindow,
     inputModalities: modalities,
     supportedReasoningEfforts: efforts,
     defaultReasoningEffort: getString(raw.defaultReasoningEffort) ?? null,
@@ -274,7 +292,7 @@ function toOllamaTag(info: ModelInfo, startedAt: string) {
 
 function toShowResponse(model: string, info: ModelInfo, startedAt: string, disableVision: boolean) {
   const architecture = inferFamily(model);
-  const contextLength = inferContextWindow(model);
+  const contextLength = inferContextWindow(model, info);
   const capabilities = synthesizeCapabilities(info, disableVision);
   const parameterLines = [`num_ctx ${contextLength}`];
   if ((info.supportedReasoningEfforts?.length ?? 0) > 0) {
@@ -333,7 +351,7 @@ function normalizeToolCalls(toolCalls: unknown): OllamaToolCall[] {
 
 function mapThinkToReasoningEffort(think: unknown): string | null {
   if (typeof think === "string") {
-    if (["low", "medium", "high", "xhigh"].includes(think)) return think;
+    if (["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"].includes(think)) return think;
     if (think === "false") return null;
     if (think === "true") return "medium";
   }

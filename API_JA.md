@@ -115,7 +115,7 @@ OpenAI Images API 互換の画像生成インターフェース。
 }
 ```
 
-- プロキシは画像生成リクエストを Codex Responses の `image_generation` ツール呼び出しに変換し、設定された `model.image_host_model`（デフォルト: `gpt-5.5`）にルーティングします。
+- プロキシは画像生成リクエストを Codex Responses の `image_generation` ツール呼び出しに変換し、設定された `model.image_host_model`（デフォルト: `gpt-6.2-sol`）にルーティングします。
 - OpenAI 互換の `{ created, data: [{ b64_json, revised_prompt }] }` を返します。
 
 ### POST /v1/embeddings
