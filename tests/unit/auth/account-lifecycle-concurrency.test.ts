@@ -375,6 +375,63 @@ describe("per-account concurrent request slots", () => {
       expect(pool.getActiveSlotCount(entryIds[0])).toBe(1);
     });
 
+    it("logs a late release when a reclaimed slot's request finally finishes", () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { pool, entryIds } = createPool(1);
+      const longRunning = {};
+      pool.acquire({ owner: longRunning, ownerLabel: "rid=long0001 Responses" });
+
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      pool.getConcurrencySnapshot(); // reclaims the slot
+      vi.advanceTimersByTime(60 * 1000);
+
+      pool.release(entryIds[0], undefined, longRunning);
+      pool.release(entryIds[0], undefined, longRunning); // reported once
+
+      const lateLogs = warn.mock.calls.map((args) => String(args[0])).filter((m) => m.includes("Late release on"));
+      expect(lateLogs).toHaveLength(1);
+      expect(lateLogs[0]).toMatch(
+        new RegExp(`Late release on ${entryIds[0]}: rid=long0001 Responses finished 42\\ds after acquire, 6\\ds after its slot was reclaimed`),
+      );
+      expect(lateLogs[0]).toContain("not a leak");
+    });
+
+    it("does not log a late release for a slot that was released normally or cleared by a status change", () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { pool, entryIds } = createPool(1);
+      const normal = {};
+      const cleared = {};
+      pool.acquire({ owner: normal, ownerLabel: "rid=norm0001 Responses" });
+      pool.release(entryIds[0], undefined, normal);
+      pool.release(entryIds[0], undefined, normal);
+
+      pool.acquire({ owner: cleared, ownerLabel: "rid=clr00001 Responses" });
+      pool.markStatus(entryIds[0], "rate_limited");
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      pool.release(entryIds[0], undefined, cleared);
+
+      expect(warn.mock.calls.some((args) => String(args[0]).includes("Late release on"))).toBe(false);
+    });
+
+    it("forgets a reclaimed slot once the same request takes a new slot on that account", () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { pool, entryIds } = createPool(1);
+      const owner = {};
+      pool.acquire({ owner, ownerLabel: "rid=again001 Responses" });
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      pool.getConcurrencySnapshot(); // reclaims the first slot
+
+      expect(pool.acquire({ owner })).not.toBeNull();
+      pool.release(entryIds[0], undefined, owner); // frees the new slot
+      pool.release(entryIds[0], undefined, owner);
+
+      expect(warn.mock.calls.some((args) => String(args[0]).includes("Late release on"))).toBe(false);
+      expect(pool.getActiveSlotCount(entryIds[0])).toBe(0);
+    });
+
     it("an unowned release only frees unowned slots", () => {
       const { pool, entryIds } = createPool(1);
       pool.acquire({ owner: {} });

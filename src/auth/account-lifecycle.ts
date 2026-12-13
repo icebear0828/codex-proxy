@@ -61,9 +61,23 @@ export interface AcquireSlotOwner {
 
 const MAX_STALE_LABELS_LOGGED = 5;
 
+/** A slot auto-released as stale while its request was still holding it. */
+interface ReclaimedSlot {
+  acquiredAt: number;
+  reclaimedAt: number;
+  label?: string;
+}
+
 export class AccountLifecycle {
   /** Per-account active slots. Each entry = one in-flight request. */
   private acquireLocks: Map<string, AccountSlot[]> = new Map();
+  /**
+   * Owned slots reclaimed as stale, by owner then entry. When the owner later
+   * releases, the reclaimed slot was a long-running request rather than a
+   * leak, and the release says so. Weakly keyed so an owner that truly leaked
+   * never pins memory.
+   */
+  private reclaimedSlots: WeakMap<object, Map<string, ReclaimedSlot>> = new WeakMap();
   private strategy: RotationStrategy;
   private rotationState: RotationState = { roundRobinIndex: 0 };
   private registry: AccountRegistry;
@@ -79,7 +93,10 @@ export class AccountLifecycle {
 
   private pushSlot(entryId: string, owner?: object, label?: string): void {
     const slot: AccountSlot = { acquiredAt: Date.now() };
-    if (owner) slot.owner = owner;
+    if (owner) {
+      slot.owner = owner;
+      this.reclaimedSlots.get(owner)?.delete(entryId);
+    }
     if (label) slot.label = label;
     const slots = this.acquireLocks.get(entryId);
     if (slots) {
@@ -97,12 +114,27 @@ export class AccountLifecycle {
    */
   private popSlot(entryId: string, owner?: object): void {
     const slots = this.acquireLocks.get(entryId);
+    let idx = owner && slots ? slots.findIndex((slot) => slot.owner === owner) : -1;
+    if (owner && idx < 0) this.logLateRelease(entryId, owner);
     if (!slots) return;
-    let idx = owner ? slots.findIndex((slot) => slot.owner === owner) : -1;
     if (idx < 0) idx = slots.findIndex((slot) => slot.owner === undefined);
     if (idx < 0) return;
     slots.splice(idx, 1);
     if (slots.length === 0) this.acquireLocks.delete(entryId);
+  }
+
+  /** The owner released a slot that was reclaimed as stale: it was long-running, not leaked. */
+  private logLateRelease(entryId: string, owner: object): void {
+    const byEntry = this.reclaimedSlots.get(owner);
+    const reclaimed = byEntry?.get(entryId);
+    if (!byEntry || !reclaimed) return;
+    byEntry.delete(entryId);
+    const secondsSince = (ms: number) => Math.round((Date.now() - ms) / 1000);
+    console.warn(
+      `[AccountPool] Late release on ${entryId}: ${reclaimed.label ?? "unlabeled"} finished ` +
+        `${secondsSince(reclaimed.acquiredAt)}s after acquire, ` +
+        `${secondsSince(reclaimed.reclaimedAt)}s after its slot was reclaimed as stale — long-running request, not a leak`,
+    );
   }
 
   private cleanupStaleSlots(nowMs: number): void {
@@ -114,8 +146,22 @@ export class AccountLifecycle {
         .slice(0, MAX_STALE_LABELS_LOGGED)
         .map((slot) => `${slot.label ?? "unlabeled"} held ${Math.round((nowMs - slot.acquiredAt) / 1000)}s`);
       if (stale.length > MAX_STALE_LABELS_LOGGED) holders.push(`+${stale.length - MAX_STALE_LABELS_LOGGED} more`);
+      for (const slot of stale) {
+        if (!slot.owner) continue;
+        let byEntry = this.reclaimedSlots.get(slot.owner);
+        if (!byEntry) {
+          byEntry = new Map();
+          this.reclaimedSlots.set(slot.owner, byEntry);
+        }
+        byEntry.set(id, {
+          acquiredAt: slot.acquiredAt,
+          reclaimedAt: nowMs,
+          ...(slot.label ? { label: slot.label } : {}),
+        });
+      }
       console.warn(
-        `[AccountPool] Auto-releasing ${stale.length} stale slot(s) for ${id}: ${holders.join(", ")}`,
+        `[AccountPool] Auto-releasing ${stale.length} stale slot(s) for ${id}: ${holders.join(", ")} ` +
+          `(a later "Late release" line means the request was just long-running; none means it leaked)`,
       );
       if (fresh.length === 0) {
         this.acquireLocks.delete(id);
