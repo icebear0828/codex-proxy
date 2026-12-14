@@ -37,6 +37,7 @@ import type { UpstreamRouter } from "../proxy/upstream-router.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
 import type { FallbackUpstreamStore } from "../auth/fallback-upstream.js";
 import { validateClientKeyModel } from "./shared/proxy-handler-utils.js";
+import { isModelIdDisabled } from "../models/disabled-models.js";
 import { extractProxyApiKey } from "../utils/extract-api-key.js";
 import { resolveDefaultTools, mergeDefaultTools } from "./shared/default-tools.js";
 import { isRecord } from "../translation/shared-utils.js";
@@ -137,7 +138,7 @@ function parseModelAction(param: string): {
  */
 function getLiveCatalog() {
   const liveIds = new Set(getModelStoreDebug().models.map((m) => m.id));
-  return getModelCatalog().filter((m) => liveIds.has(m.id));
+  return getModelCatalog().filter((m) => liveIds.has(m.id) && !isModelIdDisabled(m.id));
 }
 
 const GEMINI_FORMAT: FormatAdapter = {

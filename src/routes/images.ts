@@ -22,6 +22,7 @@ import type { UpstreamRouter } from "../proxy/upstream-router.js";
 import type { UpstreamAdapter } from "../proxy/upstream-adapter.js";
 import { getConfig } from "../config.js";
 import { resolveRoutableCodexHostModel } from "../models/routable-model-resolver.js";
+import { findDisabledModel, formatDisabledModelMessage } from "../models/disabled-models.js";
 import { enqueueLogEntry } from "../logs/entry.js";
 import { summarizeRequestForLog } from "../logs/request-summary.js";
 import { getRealClientIp } from "../utils/get-real-client-ip.js";
@@ -243,6 +244,18 @@ export function createImagesRoutes(
     const configuredHostModel = getConfig().model.image_host_model ?? "gpt-6.2-sol";
     const hostModel = resolveRoutableCodexHostModel(configuredHostModel);
     if (!hostModel) return formatImagesConfigurationError(c, configuredHostModel);
+    const disabledId = findDisabledModel(hostModel);
+    if (disabledId) {
+      c.status(403);
+      return c.json({
+        error: {
+          message: `Configured model.image_host_model: ${formatDisabledModelMessage(hostModel, disabledId)}`,
+          type: "invalid_request_error",
+          param: "model.image_host_model",
+          code: "model_not_allowed",
+        },
+      });
+    }
     return hostModel;
   };
 

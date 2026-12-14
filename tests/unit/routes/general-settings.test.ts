@@ -12,6 +12,7 @@ const mockConfig = {
     image_host_model: "gpt-5.5",
     default_reasoning_effort: null as string | null,
     aliases: {} as Record<string, string>,
+    disabled_models: [] as string[],
     custom_models: [] as Array<string | { id: string }>,
     inject_desktop_context: false,
     suppress_desktop_directives: true,
@@ -135,6 +136,9 @@ describe("GET /admin/general-settings", () => {
     mockConfig.usage_stats.credits_per_usd = 25;
     mockConfig.model.allow_client_system_prompt_strategy = false;
     mockConfig.model.system_prompt_strategy = "instructions";
+    mockConfig.model.default = "gpt-5.4";
+    mockConfig.model.image_host_model = "gpt-5.5";
+    mockConfig.model.disabled_models = [];
   });
 
   it("returns current values including logs_llm_only and credits_per_usd", async () => {
@@ -152,6 +156,7 @@ describe("GET /admin/general-settings", () => {
       default_model: "gpt-5.4",
       image_host_model: "gpt-5.5",
       model_aliases: {},
+      disabled_models: [],
       refresh_enabled: true,
       auto_update: true,
       auto_download: false,
@@ -175,6 +180,9 @@ describe("POST /admin/general-settings", () => {
     mockConfig.usage_stats.credits_per_usd = 25;
     mockConfig.model.allow_client_system_prompt_strategy = false;
     mockConfig.model.system_prompt_strategy = "instructions";
+    mockConfig.model.default = "gpt-5.4";
+    mockConfig.model.image_host_model = "gpt-5.5";
+    mockConfig.model.disabled_models = [];
   });
 
   it("persists a routable image_host_model without requiring restart", async () => {
@@ -217,6 +225,77 @@ describe("POST /admin/general-settings", () => {
     });
 
     expect(res.status).toBe(400);
+    expect(mutateYaml).not.toHaveBeenCalled();
+  });
+
+  it("persists a normalized disabled_models list without requiring restart", async () => {
+    const app = makeApp();
+    const res = await app.request("/admin/general-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ disabled_models: [" gpt-6-astra ", "GPT-6-ASTRA", ""] }),
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.restart_required).toBe(false);
+    const mutate = vi.mocked(mutateYaml).mock.calls[0]?.[1];
+    const localConfig: Record<string, unknown> = {};
+    mutate?.(localConfig);
+    expect(localConfig).toEqual({ model: { disabled_models: ["gpt-6-astra"] } });
+  });
+
+  it("rejects a disabled_models value that is not an array of strings", async () => {
+    const app = makeApp();
+    for (const disabled_models of ["gpt-6-astra", [1, 2], null]) {
+      const res = await app.request("/admin/general-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disabled_models }),
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(mutateYaml).not.toHaveBeenCalled();
+  });
+
+  it("refuses to disable the current default or image host model", async () => {
+    const app = makeApp();
+    for (const model of ["gpt-5.4", "gpt-5.5"]) {
+      const res = await app.request("/admin/general-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ disabled_models: [model] }),
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain(`disabled model ${model}`);
+    }
+    expect(mutateYaml).not.toHaveBeenCalled();
+  });
+
+  it("allows disabling the old default when the same request moves the default away", async () => {
+    mockConfig.model.default = "gpt-6-astra";
+    const app = makeApp();
+    const res = await app.request("/admin/general-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ default_model: "gpt-5.4", disabled_models: ["gpt-6-astra"] }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(mutateYaml).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to set default_model or image_host_model to an already disabled model", async () => {
+    mockConfig.model.disabled_models = ["gpt-5.4"];
+    const app = makeApp();
+    for (const body of [{ default_model: "gpt-5.4" }, { default_model: "gpt-5.4-high" }, { image_host_model: "gpt-5.4" }]) {
+      const res = await app.request("/admin/general-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(400);
+    }
     expect(mutateYaml).not.toHaveBeenCalled();
   });
 

@@ -104,6 +104,10 @@ export const ConfigSchema = z.object({
     service_tier_overrides: z.record(z.string().trim().min(1), z.string().trim().min(1)).default({}),
     default_tools: z.array(z.string().trim().min(1)).default([]),
     aliases: z.record(z.string(), z.string()).default({}),
+    /** Models refused on every route for every caller and hidden from model
+     *  listings. Matching also covers suffixed names and aliases that resolve
+     *  to a listed id; see src/models/disabled-models.ts. */
+    disabled_models: z.array(z.string().trim().min(1)).default([]),
     custom_models: z.array(CustomModelSchema).default([]),
     inject_desktop_context: z.boolean().default(false),
     suppress_desktop_directives: z.boolean().default(true),

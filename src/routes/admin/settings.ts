@@ -5,6 +5,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { getConfig, getLocalConfigPath, reloadAllConfigs, ROTATION_STRATEGIES } from "../../config.js";
 import { logStore } from "../../logs/store.js";
 import { mutateYaml } from "../../utils/yaml-mutate.js";
+import { findDisabledModel, normalizeDisabledModels } from "../../models/disabled-models.js";
 import { isLocalhostRequest } from "../../utils/is-localhost.js";
 import type { AccountPool } from "../../auth/account-pool.js";
 import {
@@ -154,6 +155,7 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
       image_host_model_allowed_models: getRoutableCodexHostModelAllowedModels(),
       default_tools: config.model.default_tools,
       model_aliases: config.model.aliases,
+      disabled_models: config.model.disabled_models,
       refresh_enabled: config.auth.refresh_enabled,
       refresh_margin_seconds: config.auth.refresh_margin_seconds,
       refresh_concurrency: config.auth.refresh_concurrency,
@@ -187,6 +189,7 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
       default_reasoning_effort?: string | null;
       image_host_model?: string;
       model_aliases?: unknown;
+      disabled_models?: unknown;
       refresh_enabled?: boolean;
       refresh_margin_seconds?: number;
       refresh_concurrency?: number;
@@ -292,6 +295,29 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
       normalizedImageHostModel = resolved;
     }
 
+    let normalizedDisabledModels: string[] | null = null;
+    if (body.disabled_models !== undefined) {
+      if (!Array.isArray(body.disabled_models) || !body.disabled_models.every((m) => typeof m === "string")) {
+        c.status(400);
+        return c.json({ error: "disabled_models must be an array of model id strings" });
+      }
+      normalizedDisabledModels = normalizeDisabledModels(body.disabled_models as string[]);
+    }
+    if (normalizedDisabledModels !== null || body.default_model !== undefined || normalizedImageHostModel !== null) {
+      const effectiveDisabled = normalizedDisabledModels ?? config.model.disabled_models;
+      const effectiveDefault = body.default_model ?? config.model.default;
+      const effectiveImageHost = normalizedImageHostModel ?? config.model.image_host_model;
+      for (const [field, model] of [["default_model", effectiveDefault], ["image_host_model", effectiveImageHost]] as const) {
+        const disabledId = typeof model === "string" && model ? findDisabledModel(model, effectiveDisabled) : null;
+        if (disabledId) {
+          c.status(400);
+          return c.json({
+            error: `${field} ${model} resolves to disabled model ${disabledId}; change ${field} or remove it from disabled_models first`,
+          });
+        }
+      }
+    }
+
     if (body.refresh_margin_seconds !== undefined) {
       if (!Number.isInteger(body.refresh_margin_seconds) || body.refresh_margin_seconds < 0) {
         c.status(400);
@@ -395,6 +421,10 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
         if (!data.model) data.model = {};
         (data.model as Record<string, unknown>).aliases = normalizedModelAliases;
       }
+      if (normalizedDisabledModels !== null) {
+        if (!data.model) data.model = {};
+        (data.model as Record<string, unknown>).disabled_models = normalizedDisabledModels;
+      }
       if (body.refresh_enabled !== undefined) {
         if (!data.auth) data.auth = {};
         (data.auth as Record<string, unknown>).refresh_enabled = body.refresh_enabled;
@@ -486,6 +516,7 @@ export function createSettingsRoutes(accountPool?: AccountPool, getLanRuntime?: 
       image_host_model_allowed_models: getRoutableCodexHostModelAllowedModels(),
       default_tools: updated.model.default_tools,
       model_aliases: updated.model.aliases,
+      disabled_models: updated.model.disabled_models,
       refresh_enabled: updated.auth.refresh_enabled,
       refresh_margin_seconds: updated.auth.refresh_margin_seconds,
       refresh_concurrency: updated.auth.refresh_concurrency,

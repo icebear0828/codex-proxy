@@ -12,6 +12,7 @@ import {
 } from "../models/model-store.js";
 import { triggerImmediateRefresh } from "../models/model-fetcher.js";
 import { toCodexCatalogEntry } from "../models/codex-catalog.js";
+import { isModelIdDisabled } from "../models/disabled-models.js";
 import { getConfig } from "../config.js";
 import type { ApiKeyPool } from "../auth/api-key-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
@@ -143,7 +144,12 @@ function toRuntimeCatalogModel(id: string): CodexModelInfo {
  */
 function getLiveCatalog(): CodexModelInfo[] {
   const liveIds = new Set(getModelStoreDebug().models.map((m) => m.id));
-  return getModelCatalog().filter((m) => liveIds.has(m.id));
+  return getModelCatalog().filter((m) => liveIds.has(m.id) && !isModelIdDisabled(m.id));
+}
+
+/** Active api-key upstream models, minus globally disabled ones. */
+function getVisibleApiKeyModels(apiKeyPool?: ApiKeyPool): string[] {
+  return (apiKeyPool?.getActiveModels() ?? []).filter((id) => !isModelIdDisabled(id));
 }
 
 export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: ClientKeyPool): Hono {
@@ -169,7 +175,7 @@ export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: Clien
     for (const model of catalog) {
       modelsById.set(model.id, model);
     }
-    for (const modelId of apiKeyPool?.getActiveModels() ?? []) {
+    for (const modelId of getVisibleApiKeyModels(apiKeyPool)) {
       if (!modelsById.has(modelId)) {
         modelsById.set(modelId, toRuntimeCatalogModel(modelId));
       }
@@ -199,7 +205,7 @@ export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: Clien
     for (const model of catalog) {
       modelsById.set(model.id, toOpenAIModel(model));
     }
-    for (const modelId of apiKeyPool?.getActiveModels() ?? []) {
+    for (const modelId of getVisibleApiKeyModels(apiKeyPool)) {
       if (!modelsById.has(modelId)) {
         modelsById.set(modelId, toRuntimeOpenAIModel(modelId));
       }
@@ -264,7 +270,7 @@ export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: Clien
     const info = catalog.find((m) => m.id === modelId);
     if (info) return c.json(toOpenAIModel(info));
 
-    if (apiKeyPool?.hasActiveModel(modelId)) {
+    if (apiKeyPool?.hasActiveModel(modelId) && !isModelIdDisabled(modelId)) {
       return c.json(toRuntimeOpenAIModel(modelId));
     }
 

@@ -5,6 +5,7 @@ import type { ProxyPool } from "../../proxy/proxy-pool.js";
 import type { UsageInfo } from "../../translation/codex-event-extractor.js";
 import type { ProxyRequest } from "./proxy-handler-types.js";
 import { calculateUsageCostUsd, loadPricingCatalog, resolveModelPricing, warnPricingLoadFailure } from "../../auth/usage-pricing.js";
+import { findDisabledModel, formatDisabledModelMessage } from "../../models/disabled-models.js";
 
 /**
  * Model id that actually goes on the wire for this request.
@@ -100,10 +101,20 @@ export function buildCodexApi(
   );
 }
 
+/**
+ * Model gate shared by every inference route. Applies the global
+ * `model.disabled_models` list to all callers first, then the client key's
+ * own `allowed_models` list.
+ */
 export function validateClientKeyModel(
   c: import("hono").Context,
   model: string,
 ): { allowed: boolean; message?: string } {
+  const disabledId = findDisabledModel(model);
+  if (disabledId) {
+    return { allowed: false, message: formatDisabledModelMessage(model, disabledId) };
+  }
+
   const role = c.get("authRole");
   if (role !== "client_key") {
     return { allowed: true };
