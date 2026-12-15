@@ -114,6 +114,44 @@ describe("implicit resume lifecycle", () => {
     expect(request.codexRequest.previous_response_id).toBe("explicit-prev");
   });
 
+  it("logs a diverged client history separately from unanswered calls", () => {
+    const request = makeProxyRequest();
+    const warn = vi.fn();
+
+    const lifecycle = createImplicitResumeLifecycle({
+      request,
+      snapshot: captureImplicitResumeRequestState(request),
+      affinityMap: makeAffinityLookup(),
+      tag: "Test",
+      implicitPrevRespId: "resp_implicit",
+      continuationInputStart: 2,
+      resumeEvaluationInput: {
+        implicitPrevRespId: "resp_implicit",
+        continuationInputStart: 2,
+        inputLength: 3,
+        preferredEntryId: "entry-1",
+        currentInstructions: "system-a",
+        storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+        requiredFunctionCallOutputIds: [],
+        storedFunctionCallIds: ["call_dropped"],
+        inlineFunctionCallIds: ["call_old"],
+      },
+      acquiredEntryId: "entry-1",
+      warn,
+    });
+
+    lifecycle.logSkippedWarnings();
+    lifecycle.activate();
+
+    expect(lifecycle.resumeReasonForAttempt()).toBe("history_diverged");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "[Test] 隐式续链跳过：客户端历史已回退或改写，不含上一轮的 call_id=call_dropped，按客户端发来的完整历史发送",
+    );
+    expect(lifecycle.isActive()).toBe(false);
+    expect(request.codexRequest.previous_response_id).toBe("explicit-prev");
+  });
+
   it("applies eligible implicit resume and restores it on demand", () => {
     const request = makeProxyRequest();
     const snapshot = captureImplicitResumeRequestState(request);

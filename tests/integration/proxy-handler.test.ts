@@ -520,6 +520,88 @@ describe("proxy-handler integration", () => {
     expect(body.message).toContain("Implicit resume failed: missing_tool_calls");
   });
 
+  function buildLargeReplayRequest(promptCacheKey: string, tail: ProxyRequest["codexRequest"]["input"]): ProxyRequest {
+    return {
+      ...createDefaultRequest(),
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        prompt_cache_key: promptCacheKey,
+        input: [
+          { role: "user", content: "first" },
+          ...Array.from({ length: 1010 }, (_, index) => ({
+            role: "user" as const,
+            content: `padding message ${index}`,
+          })),
+          ...tail,
+        ],
+      },
+    };
+  }
+
+  function recordPrevResponse(req: ProxyRequest, respId: string, functionCallIds: string[]): void {
+    const promptCacheIdentity = resolvePromptCacheIdentity(req.codexRequest, req.clientConversationId);
+    const variantHash = computeVariantHash(
+      req.codexRequest.instructions,
+      req.codexRequest.tools,
+      buildVariantIdentity(req.codexRequest, promptCacheIdentity),
+    );
+    getSessionAffinityMap().record(
+      respId,
+      "e1",
+      req.codexRequest.prompt_cache_key!,
+      undefined,
+      "You are helpful",
+      21,
+      functionCallIds,
+      variantHash,
+    );
+  }
+
+  it("sends an oversized full history when the client dropped the turn holding the stored tool call", async () => {
+    // Regression: the client interrupted a turn, then resent from an earlier
+    // point (or edited a message). Its history no longer contains the tool
+    // call the stored response ended with. That is a full replay of the
+    // client's own history, not a runaway loop, so it must not be 413'd.
+    const createSpy = vi.fn<MockCreateResponse>(async () => new Response("data: {}\n\n"));
+    mockCreateResponse = createSpy;
+
+    const req = buildLargeReplayRequest("thread-rewound", [
+      { role: "assistant", content: "earlier reply" },
+      { role: "user", content: "a different follow-up" },
+    ]);
+    recordPrevResponse(req, "resp_prev_dropped_turn", ["call_from_dropped_turn"]);
+
+    const accountPool = createMockAccountPool();
+    const { app } = buildTestApp({ accountPool, fmt: createMockFormatAdapter(), req });
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    const sent = createSpy.mock.calls[0][0];
+    expect(sent.previous_response_id).toBeUndefined();
+    expect(sent.input).toHaveLength(1013);
+  });
+
+  it("still blocks an oversized replay whose history has the stored tool call but not its output", async () => {
+    const createSpy = vi.fn<MockCreateResponse>(async () => new Response("data: {}\n\n"));
+    mockCreateResponse = createSpy;
+
+    const req = buildLargeReplayRequest("thread-unanswered", [
+      { type: "function_call", call_id: "call_kept", name: "read_file", arguments: "{}" },
+      { role: "assistant", content: "reply without the tool output" },
+      { role: "user", content: "next" },
+    ]);
+    recordPrevResponse(req, "resp_prev_unanswered", ["call_kept"]);
+
+    const accountPool = createMockAccountPool();
+    const { app } = buildTestApp({ accountPool, fmt: createMockFormatAdapter(), req });
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(413);
+    expect(createSpy).not.toHaveBeenCalled();
+    expect((await res.json()).message).toContain("Implicit resume failed: unanswered_tool_calls");
+  });
+
   // 3. Streaming success
   it("returns text/event-stream with SSE chunks for streaming", async () => {
     const accountPool = createMockAccountPool();

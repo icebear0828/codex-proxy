@@ -116,12 +116,19 @@ export interface ImplicitResumeOpts {
  *  Returns "no_implicit_prev" when there's no candidate at all (caller can
  *  treat this as "not applicable").
  *
- *  When rejected with `missing_tool_calls` or `unanswered_tool_calls`, also
- *  returns the offending call_ids so the caller can surface them in logs
- *  without recomputing the same set difference. */
+ *  When rejected with `missing_tool_calls`, `unanswered_tool_calls` or
+ *  `history_diverged`, also returns the offending call_ids so the caller can
+ *  surface them in logs without recomputing the same set difference. */
 export function evaluateImplicitResume(opts: ImplicitResumeOpts):
   | { active: true; reason: null }
-  | { active: false; reason: string; missingCallIds?: string[]; unansweredCallIds?: string[] } {
+  | {
+      active: false;
+      reason: string;
+      missingCallIds?: string[];
+      unansweredCallIds?: string[];
+      /** Stored call_ids absent from a request whose history diverged. */
+      divergedCallIds?: string[];
+    } {
   if (!opts.implicitPrevRespId) return { active: false, reason: "no_implicit_prev" };
   if (opts.continuationInputStart >= opts.inputLength) {
     return { active: false, reason: "cont_start_eq_len" };
@@ -158,6 +165,19 @@ export function evaluateImplicitResume(opts: ImplicitResumeOpts):
   const requiredSet = new Set(requiredFunctionCallOutputIds);
   const unansweredCallIds = [...storedFunctionCallIds].filter((id) => !requiredSet.has(id));
   if (unansweredCallIds.length > 0) {
+    // The request shares none of the stored response's tool calls — neither
+    // inlined in its history nor answered in its continuation — so the client
+    // is not continuing from that response: it dropped an interrupted turn,
+    // edited an earlier message, or rewound. Its input is its own complete
+    // history, which is sent as-is; resume just does not apply. Kept apart
+    // from `unanswered_tool_calls` so the full-replay payload guard does not
+    // 413 every later turn of the conversation.
+    const sharesStoredCall = [...storedFunctionCallIds].some(
+      (id) => inlineFunctionCallIds.has(id) || requiredSet.has(id),
+    );
+    if (!sharesStoredCall) {
+      return { active: false, reason: "history_diverged", divergedCallIds: unansweredCallIds };
+    }
     return { active: false, reason: "unanswered_tool_calls", unansweredCallIds };
   }
   return { active: true, reason: null };

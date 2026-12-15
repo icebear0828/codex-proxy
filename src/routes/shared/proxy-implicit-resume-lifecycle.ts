@@ -98,6 +98,13 @@ export function createImplicitResumeLifecycle(
           evaluation.missingCallIds.slice(0, 3).join(","),
         );
       }
+      if (evaluation.divergedCallIds && evaluation.divergedCallIds.length > 0) {
+        warn(
+          `[${tag}] 隐式续链跳过：客户端历史已回退或改写，不含上一轮的 call_id=` +
+          evaluation.divergedCallIds.slice(0, 3).join(",") +
+          "，按客户端发来的完整历史发送",
+        );
+      }
       if (evaluation.unansweredCallIds && evaluation.unansweredCallIds.length > 0) {
         warn(
           `[${tag}] 隐式续链跳过：上一轮 function_call 未被全部回复，缺 call_id=` +

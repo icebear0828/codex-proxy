@@ -146,6 +146,55 @@ describe("shouldActivateImplicitResume", () => {
     })).toBe(false);
   });
 
+  it("客户端丢弃了含上一轮 function_call 的回合（中断后重发/改写消息）时判为 history_diverged，而不是 unanswered_tool_calls", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 150,
+      inputLength: 153,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_dropped"],
+      // Earlier calls of the conversation are inlined, but not the stored one.
+      inlineFunctionCallIds: ["call_old_1", "call_old_2"],
+    });
+    expect(result).toMatchObject({ active: false, reason: "history_diverged", divergedCallIds: ["call_dropped"] });
+    expect(result.active === false && result.unansweredCallIds).toBeFalsy();
+  });
+
+  it("上一轮 function_call 在历史里但没有回复时仍判 unanswered_tool_calls", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 150,
+      inputLength: 153,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_kept"],
+      inlineFunctionCallIds: ["call_old_1", "call_kept"],
+    });
+    expect(result).toMatchObject({ active: false, reason: "unanswered_tool_calls", unansweredCallIds: ["call_kept"] });
+  });
+
+  it("上一轮部分 function_call 已回复、部分未回复时仍判 unanswered_tool_calls", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 2,
+      inputLength: 3,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: ["call_a"],
+      storedFunctionCallIds: ["call_a", "call_b_unanswered"],
+    });
+    expect(result).toMatchObject({ active: false, reason: "unanswered_tool_calls", unansweredCallIds: ["call_b_unanswered"] });
+  });
+
   it("隐式续链 WebSocket 失败时会触发完整历史重放", () => {
     const err = new PreviousResponseWebSocketError("ws down");
     expect(shouldReplayFullInputAfterImplicitResumeError(err, true)).toBe(true);
