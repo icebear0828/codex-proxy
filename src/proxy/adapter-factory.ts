@@ -24,10 +24,10 @@ function createOpenAIFamilyAdapter(
     : new OpenAIUpstream(tag, entry.apiKey, entry.baseUrl, dispatcher);
 }
 
-function createCustomAdapter(entry: ApiKeyEntry, dispatcher?: Dispatcher): UpstreamAdapter {
+function createCustomAdapter(entry: ApiKeyEntry, dispatcher?: Dispatcher, proxyUrl?: string | null): UpstreamAdapter {
   switch (entry.wire) {
     case "codex-responses":
-      return new CodexResponsesUpstream(entry.apiKey, entry.baseUrl, entry.id);
+      return new CodexResponsesUpstream(entry.apiKey, entry.baseUrl, entry.id, proxyUrl);
     case "responses":
       return new ResponsesUpstream("custom", entry.apiKey, entry.baseUrl, dispatcher);
     case "anthropic":
@@ -57,7 +57,7 @@ export function createAdapterForEntry(entry: ApiKeyEntry, proxyPool?: ProxyPool)
     case "openrouter":
       return createOpenAIFamilyAdapter("openrouter", entry, dispatcher);
     case "custom":
-      return createCustomAdapter(entry, dispatcher);
+      return createCustomAdapter(entry, dispatcher, proxyUrl);
   }
 }
 

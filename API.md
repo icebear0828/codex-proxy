@@ -102,6 +102,8 @@ Clients can connect via WebSocket to `ws://{host}:{port}/v1/responses` (or `wss:
 - The client sends a `response.create` JSON payload frame.
 - The proxy executes the request and streams back the `data:` JSON payloads as individual WebSocket text frames.
 
+For custom API keys with `wire: codex-responses`, set `ws_pool.codex_responses: true` in `data/local.yaml` and keep `ws_pool.enabled` on. This is off by default. On one client socket, send `store: false`, the latest `previous_response_id` and only new input (including tool results). The proxy keeps up to 8 MiB of replay history in memory per client socket. If the upstream connection is lost it can resend the full history; if you receive `previous_response_not_found`, resend the full input without the ID. HTTP clients are unchanged.
+
 ### POST /v1/images/generations & /v1/images/edits
 OpenAI Images API compatible endpoints for image generation and editing. Both endpoints dispatch by model routing:
 

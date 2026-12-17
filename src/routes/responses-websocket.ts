@@ -26,6 +26,7 @@ import type { Hono } from "hono";
 import type { AccountPool } from "../auth/account-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
 import { getConfig } from "../config.js";
+import { CodexResponsesSession } from "../proxy/codex-responses-session.js";
 import { parseSSEStream } from "../proxy/codex-sse.js";
 
 /** The only path this server accepts upgrades for. */
@@ -238,6 +239,8 @@ export class ResponsesWebSocketServer {
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
     let busy = false;
     const abortController = new AbortController();
+    const config = getConfig().ws_pool;
+    const session = config?.enabled && config.codex_responses ? new CodexResponsesSession() : undefined;
 
     ws.on("message", (data) => {
       // One in-flight `response.create` per socket at a time.
@@ -260,7 +263,7 @@ export class ResponsesWebSocketServer {
       }
       busy = true;
       const raw = typeof data === "string" ? data : (data as Buffer).toString("utf-8");
-      void this.dispatch(ws, req, raw, abortController.signal).finally(() => {
+      void this.dispatch(ws, req, raw, abortController.signal, session).finally(() => {
         busy = false;
       });
     });
@@ -280,6 +283,7 @@ export class ResponsesWebSocketServer {
     // upstream stream / account slot is released promptly.
     ws.on("close", () => {
       abortController.abort();
+      session?.close();
     });
   }
 
@@ -287,7 +291,9 @@ export class ResponsesWebSocketServer {
    * Run one `response.create` JSON frame through the exact POST `/v1/responses`
    * handler and stream the resulting SSE events back as WS text frames.
    */
-  private async dispatch(ws: WebSocket, req: IncomingMessage, body: string, signal: AbortSignal): Promise<void> {
+  private async dispatch(
+    ws: WebSocket, req: IncomingMessage, body: string, signal: AbortSignal, session?: CodexResponsesSession,
+  ): Promise<void> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     for (const [key, value] of Object.entries(req.headers)) {
       if (typeof value === "string" && !STRIPPED_HEADERS.has(key)) {
@@ -302,7 +308,7 @@ export class ResponsesWebSocketServer {
         headers,
         body,
         signal,
-      });
+      }, { codexResponsesSession: session });
     } catch (err) {
       // Abort is expected when the client disconnects mid-request.
       if (signal.aborted || this.isAbortError(err)) return;
