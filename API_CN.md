@@ -102,6 +102,8 @@ Google Gemini 兼容接口。
 - 客户端发送 `response.create` 格式的 JSON 文本帧。
 - 代理执行请求并将 SSE 的 `data:` JSON 数据逐帧返回给客户端。
 
+使用 `wire: codex-responses` 的自定义 API 密钥时，可在 `data/local.yaml` 的 `ws_pool` 下设置 `codex_responses: true`，并保持 `enabled: true`。此功能默认关闭。客户端在同一连接上使用 `store: false`，携带最近一次的 `previous_response_id`，仅发送新增输入（包括工具结果）。代理为每条客户端连接在内存中保留最多 8 MiB 的历史，供上游断线时全量恢复。若收到 `previous_response_not_found`，请去掉 ID 并重发完整输入。HTTP 客户端不受影响。
+
 ### POST /v1/images/generations
 OpenAI Images API 兼容的图片生成接口。
 

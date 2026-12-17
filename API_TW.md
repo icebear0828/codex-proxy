@@ -102,6 +102,8 @@ Google Gemini 相容介面。
 - 客戶端發送 `response.create` 格式的 JSON 文字訊框。
 - 代理執行請求並將 SSE 的 `data:` JSON 負載逐訊框回傳給客戶端。
 
+使用 `wire: codex-responses` 的自訂 API 金鑰時，可在 `data/local.yaml` 的 `ws_pool` 下設定 `codex_responses: true`，並保持 `enabled: true`。此功能預設關閉。用戶端在同一連線上使用 `store: false`，帶入最近一次的 `previous_response_id`，只傳送新增輸入（包括工具結果）。代理為每條用戶端連線在記憶體保留最多 8 MiB 的歷史，以便上游斷線時完整重送。若收到 `previous_response_not_found`，請移除 ID 並重送完整輸入。HTTP 用戶端不受影響。
+
 ### POST /v1/images/generations
 OpenAI Images API 相容的圖片生成介面。
 

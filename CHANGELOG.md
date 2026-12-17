@@ -8,7 +8,9 @@
 
 ## [Unreleased]
 
-> 暂无已记录的变更。
+### Added
+
+- 自定义 `codex-responses` 上游可通过 `ws_pool.codex_responses` 选择 WebSocket 增量续接（默认关闭）。同一连接复用 API 密钥并支持工具调用；上游断线或响应 ID 失效时，在历史完整的情况下自动全量恢复。
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 

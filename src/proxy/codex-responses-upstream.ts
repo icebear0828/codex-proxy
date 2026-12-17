@@ -2,8 +2,8 @@
  * Responses API adapter for gateways that require official Codex client
  * context in addition to Bearer API-key authentication.
  *
- * The endpoint remains the standard `POST /responses`; this adapter uses HTTP
- * SSE and adds the same identity, context headers, and client metadata used by
+ * The endpoint remains the standard /responses (HTTP SSE or opt-in WebSocket).
+ * Both use the same identity, context headers, and client metadata used by
  * Codex requests. It intentionally does not target ChatGPT's private
  * `/codex/responses` endpoint.
  */
@@ -11,6 +11,7 @@
 import { createHash, randomUUID } from "crypto";
 import { buildHeadersWithContentType } from "../fingerprint/manager.js";
 import { getTransport } from "../tls/transport.js";
+import type { CodexResponsesSession } from "./codex-responses-session.js";
 import { getInstallationId } from "./installation-id.js";
 import { normalizeOpenAISubagent, OPENAI_SUBAGENT_HEADER } from "./openai-subagent.js";
 import { applyOpenCodeHeaders } from "./opencode-headers.js";
@@ -78,7 +79,12 @@ export class CodexResponsesUpstream implements UpstreamAdapter {
   private readonly apiKey: string;
   private readonly entryId: string;
 
-  constructor(apiKey: string, baseUrl: string, entryId?: string | null) {
+  constructor(
+    apiKey: string,
+    baseUrl: string,
+    entryId?: string | null,
+    private readonly proxyUrl?: string | null,
+  ) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.entryId = entryId ?? "anonymous-api-key-entry";
@@ -166,6 +172,8 @@ export class CodexResponsesUpstream implements UpstreamAdapter {
   async createResponse(
     request: CodexResponsesRequest,
     signal: AbortSignal,
+    session?: CodexResponsesSession,
+    warmup = false,
   ): Promise<Response> {
     const { headers, identity, installationId } = this.buildClientHeaders(
       request,
@@ -173,7 +181,8 @@ export class CodexResponsesUpstream implements UpstreamAdapter {
       true,
     );
 
-    const body = buildResponsesUpstreamBody(request, extractModelId(request.model));
+    const model = extractModelId(request.model);
+    const body = buildResponsesUpstreamBody(request, model);
     body.prompt_cache_key = identity.conversationId;
     body.client_metadata = buildCodexClientMetadata(
       request,
@@ -184,6 +193,28 @@ export class CodexResponsesUpstream implements UpstreamAdapter {
     if (request.previous_response_id) body.previous_response_id = request.previous_response_id;
     if (request.include?.length) body.include = request.include;
 
+    if (session) {
+      const wsUrl = this.baseUrl.replace(/^http(s?):/i, "ws$1:") + "/responses";
+      return session.send(wsUrl, headers, this.proxyUrl, {
+        ...body,
+        type: "response.create",
+        ...(warmup ? { generate: false } : {}),
+        model,
+        instructions: request.instructions ?? "",
+        input: request.input,
+        store: false,
+        stream: true,
+      }, signal, ({ type: _, ...full }) => this.postResponses(headers, full, signal, this.proxyUrl));
+    }
+    return this.postResponses(headers, body, signal);
+  }
+
+  private async postResponses(
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    proxyUrl?: string | null,
+  ): Promise<Response> {
     let transportResponse;
     try {
       transportResponse = await getTransport().post(
@@ -191,6 +222,8 @@ export class CodexResponsesUpstream implements UpstreamAdapter {
         headers,
         JSON.stringify(body),
         signal,
+        undefined,
+        proxyUrl,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
