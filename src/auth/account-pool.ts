@@ -8,7 +8,7 @@
 
 import { getConfig } from "../config.js";
 import { createFsPersistence } from "./account-persistence.js";
-import { AccountRegistry } from "./account-registry.js";
+import { AccountRegistry, type RateLimit429Options } from "./account-registry.js";
 import { AccountLifecycle } from "./account-lifecycle.js";
 import { isServingFromCredits } from "./quota-skip.js";
 import type { AccountPersistence, PersistenceLoadHealth } from "./account-persistence.js";
@@ -258,12 +258,12 @@ export class AccountPool {
    * Single source of truth for "this account just got 429'd". Writes the
    * retry-after hint into cachedQuota.rate_limit (primary bucket); pool
    * exclusion flows through {@link hasReachedCachedQuota}. See
-   * AccountRegistry.applyRateLimit429 for full semantics including
-   * never-shrink-existing-reset_at and bucket-inference fallback.
+   * AccountRegistry.applyRateLimit429 for full semantics, including when a
+   * lock may run to the window's own reset_at.
    */
   applyRateLimit429(
     entryId: string,
-    options?: { retryAfterSec?: number; resetsAtSec?: number; countRequest?: boolean },
+    options?: RateLimit429Options,
   ): void {
     if (this.registry.applyRateLimit429(entryId, this.rateLimitBackoffSeconds, options)) {
       // An account billing its credits stays in rotation even though its
@@ -289,7 +289,7 @@ export class AccountPool {
   applyAdditionalRateLimit429(
     entryId: string,
     limitId: string,
-    options?: { retryAfterSec?: number; resetsAtSec?: number; countRequest?: boolean },
+    options?: RateLimit429Options,
   ): void {
     if (this.registry.applyAdditionalRateLimit429(entryId, limitId, this.rateLimitBackoffSeconds, options)) {
       this.lifecycle.clearLock(entryId);

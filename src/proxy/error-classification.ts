@@ -29,21 +29,96 @@ function headersToLowerHaystack(headers: unknown): string {
   return parts.join(" ").toLowerCase();
 }
 
-/** Extract the rate-limit reset duration from a 429 error body, if available. */
-export function extractRetryAfterSec(body: string): number | undefined {
+/**
+ * The error object of an upstream error body, whichever shape carried it:
+ * HTTP (`{error:{…}}`), WS/SSE `response.failed` (`{response:{error:{…}}}`)
+ * or a bare WS `error` frame (`{type:"error", code, message}`).
+ */
+function upstreamErrorObject(body: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(body) as Record<string, unknown>;
-    const error = parsed.error as Record<string, unknown> | undefined;
-    if (!error) return undefined;
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (typeof rec.error === "object" && rec.error !== null) {
+      return rec.error as Record<string, unknown>;
+    }
+    const response = rec.response as Record<string, unknown> | undefined;
+    if (typeof response?.error === "object" && response.error !== null) {
+      return response.error as Record<string, unknown>;
+    }
+    return rec.type === "error" ? rec : null;
+  } catch {
+    return null;
+  }
+}
+
+const RETRY_HINT_UNIT_SECONDS: ReadonlyArray<[RegExp, number]> = [
+  [/^(?:milliseconds?|msecs?|ms)$/i, 0.001],
+  [/^(?:hours?|hrs?|h)$/i, 3600],
+  [/^(?:minutes?|mins?|m)$/i, 60],
+  [/^(?:seconds?|secs?|s)$/i, 1],
+];
+
+/**
+ * Parse the human-readable retry hint OpenAI puts in rate-limit messages —
+ * `Please try again in 1.2s`, `… in 850ms`, `… in 6m0s`, `… in 20 seconds` —
+ * into seconds. Returns undefined when the text carries no such hint.
+ */
+export function parseRetryHintSeconds(text: string): number | undefined {
+  const start = /try again in\s+/i.exec(text);
+  if (!start) return undefined;
+  const component = /^\s*(\d+(?:\.\d+)?)\s*(milliseconds?|msecs?|ms|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/i;
+  let rest = text.slice(start.index + start[0].length);
+  let total = 0;
+  let matched = false;
+  for (let m = component.exec(rest); m; m = component.exec(rest)) {
+    const unit = RETRY_HINT_UNIT_SECONDS.find(([re]) => re.test(m![2]));
+    if (!unit) break;
+    total += parseFloat(m[1]) * unit[1];
+    matched = true;
+    rest = rest.slice(m[0].length);
+  }
+  return matched && total > 0 ? total : undefined;
+}
+
+/**
+ * Extract the rate-limit reset duration from a 429 error body, if available:
+ * the structured `resets_in_seconds` / `resets_at` fields first, else the
+ * "Please try again in …" hint in the message text (image TPM limits carry
+ * only that).
+ */
+export function extractRetryAfterSec(body: string): number | undefined {
+  const error = upstreamErrorObject(body);
+  if (error) {
     if (typeof error.resets_in_seconds === "number" && error.resets_in_seconds > 0) {
       return error.resets_in_seconds;
     }
     if (typeof error.resets_at === "number" && error.resets_at > 0) {
       const diff = error.resets_at - Date.now() / 1000;
-      return diff > 0 ? diff : undefined;
+      if (diff > 0) return diff;
     }
-  } catch { /* use default backoff */ }
-  return undefined;
+  }
+  const message = typeof error?.message === "string" ? error.message : "";
+  return parseRetryHintSeconds(message) ?? parseRetryHintSeconds(body);
+}
+
+/**
+ * True when a 429 names an image-model limit, e.g. `Rate limit reached for
+ * gpt-image-2-codex (for limit gpt-image) in organization … on tokens per min
+ * (TPM)`. That limit belongs to the image tool and clears within seconds; it
+ * says nothing about the account's own Codex usage windows.
+ */
+export function isImageModelRateLimitError(err: unknown): boolean {
+  if (!isCodexLike(err) || err.status !== 429) return false;
+  return /(?:rate limit reached for|for limit)\s+gpt-image/i.test(`${err.body} ${err.message}`);
+}
+
+/** True when a 429 says the account's usage window itself is spent (`usage_limit_reached`). */
+export function isUsageLimitReachedError(err: unknown): boolean {
+  if (!isCodexLike(err) || err.status !== 429) return false;
+  const error = upstreamErrorObject(err.body);
+  const code = error?.code ?? error?.type;
+  return typeof code === "string" && code.toLowerCase() === "usage_limit_reached";
 }
 
 /** Check if a 402 Payment Required indicates the account's quota/subscription is exhausted. */

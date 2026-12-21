@@ -128,7 +128,14 @@ export class ActiveQuotaRefresher {
           ).getUsage();
 
           const quota = toQuota(usage);
-          this.pool.updateCachedQuota(entry.id, preserveLearnedLocks(entry.cachedQuota, quota));
+          const merged = preserveLearnedLocks(entry.cachedQuota, quota);
+          if (entry.cachedQuota?.rate_limit.limit_reached === true && !merged.rate_limit.limit_reached) {
+            console.log(
+              `[ActiveQuotaRefresher] Cleared primary lock for ${entry.id} (${entry.email ?? "?"}): ` +
+                `/usage reports ${quota.rate_limit.used_percent ?? "?"}% used, window not reached`,
+            );
+          }
+          this.pool.updateCachedQuota(entry.id, merged);
         } catch (err) {
           console.warn(`[ActiveQuotaRefresher] Failed to fetch quota for account ${entry.id}:`, err instanceof Error ? err.message : err);
         }
@@ -165,6 +172,16 @@ export class ActiveQuotaRefresher {
  * passes; once the window resets the fresh quota applies normally and the
  * account auto-unlocks. (Primary, secondary, code_review and per-model buckets
  * are all protected.)
+ *
+ * Exception: a primary or per-model lock that sits on the fresh window's own
+ * reset boundary while `/usage` says that same window has room (not reached,
+ * under 100% used) is dropped. Such a lock claims the window itself is spent,
+ * and upstream's accounting for that very window says otherwise. An older
+ * applyRateLimit429 created exactly this by copying the window's natural
+ * reset time on a transient 429 (an image TPM limit), locking a 17%-used
+ * account for a week. Locks learned from a 429's retry hint are jittered off
+ * the boundary and are still kept, so the optimistic-`/usage` case above is
+ * unaffected.
  */
 export function preserveLearnedLocks(
   existing: CodexQuota | null | undefined,
@@ -184,12 +201,17 @@ export function preserveLearnedLocks(
     merged.reset_credits_available = existing.reset_credits_available;
   }
 
-  if (isFutureLock(existing?.rate_limit) && !fresh.rate_limit.limit_reached) {
+  if (
+    isFutureLock(existing?.rate_limit) &&
+    !fresh.rate_limit.limit_reached &&
+    !isLockOnUnspentWindowBoundary(existing!.rate_limit, fresh.rate_limit)
+  ) {
     merged.rate_limit = {
       ...fresh.rate_limit,
       allowed: false,
       limit_reached: true,
       used_percent: Math.max(fresh.rate_limit.used_percent ?? 0, 100),
+      remaining_percent: 0,
       reset_at: existing!.rate_limit.reset_at,
     };
   }
@@ -223,8 +245,12 @@ export function preserveLearnedLocks(
     const freshBuckets = merged.rate_limits_by_limit_id ?? {};
     merged.rate_limits_by_limit_id = { ...freshBuckets };
     for (const [limitId, cur] of Object.entries(existing.rate_limits_by_limit_id)) {
-      if (isFutureLock(cur) && !freshBuckets[limitId]?.limit_reached) {
-        const freshBucket = freshBuckets[limitId];
+      const freshBucket = freshBuckets[limitId];
+      if (
+        isFutureLock(cur) &&
+        !freshBucket?.limit_reached &&
+        !isLockOnUnspentWindowBoundary(cur, freshBucket)
+      ) {
         merged.rate_limits_by_limit_id[limitId] = {
           limit_id: freshBucket?.limit_id ?? cur.limit_id,
           limit_name: freshBucket?.limit_name ?? cur.limit_name,
@@ -241,4 +267,27 @@ export function preserveLearnedLocks(
   }
 
   return merged;
+}
+
+/**
+ * Seconds a lock's reset_at may differ from the fresh window's reset_at and
+ * still count as the same window boundary. Both come from upstream as whole
+ * epoch seconds, so they normally match exactly; the slack only absorbs
+ * rounding between `/usage` and the response headers.
+ */
+const WINDOW_BOUNDARY_TOLERANCE_SEC = 60;
+
+/**
+ * True when `lock` merely mirrors the reset time of a window that fresh
+ * `/usage` reports as having room — i.e. the lock claims the window is spent
+ * while upstream's own accounting for that same window says it is not.
+ */
+function isLockOnUnspentWindowBoundary(
+  lock: { reset_at?: number | null },
+  freshWindow: { limit_reached?: boolean; used_percent?: number | null; reset_at?: number | null } | null | undefined,
+): boolean {
+  if (!freshWindow || freshWindow.limit_reached === true) return false;
+  if (freshWindow.used_percent == null || freshWindow.used_percent >= 100) return false;
+  if (lock.reset_at == null || freshWindow.reset_at == null) return false;
+  return Math.abs(lock.reset_at - freshWindow.reset_at) <= WINDOW_BOUNDARY_TOLERANCE_SEC;
 }

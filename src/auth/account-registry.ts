@@ -22,7 +22,7 @@ import type {
   CodexFingerprintMode,
   CodexQuota,
 } from "./types.js";
-import { hasReachedCachedQuota, isServingFromCredits } from "./quota-skip.js";
+import { hasReachedCachedQuota, isServingFromCredits, isWindowSpent } from "./quota-skip.js";
 import { isCfChallengeCooldownActive } from "./cf-challenge-cooldown.js";
 
 import { safeEqual } from "./safe-equal.js";
@@ -57,6 +57,18 @@ function resetExpiredQuotaWindow(
 function activeSuspension(entry: AccountEntry): number | null {
   const until = entry.creditFallbackSuspendedUntil;
   return typeof until === "number" && until > Date.now() / 1000 ? until : null;
+}
+
+/** Options for {@link AccountRegistry.applyRateLimit429} / `applyAdditionalRateLimit429`. */
+export interface RateLimit429Options {
+  retryAfterSec?: number;
+  resetsAtSec?: number;
+  countRequest?: boolean;
+  /**
+   * The 429 itself says the usage window is spent (`usage_limit_reached`), so
+   * the lock may run to the window's own reset_at.
+   */
+  windowExhausted?: boolean;
 }
 
 export class AccountRegistry {
@@ -299,8 +311,14 @@ export class AccountRegistry {
    * with ground truth (which may upgrade this to secondary if needed).
    *
    * - Synthesizes a minimal cachedQuota if none exists yet (new account).
-   * - Never shrinks an existing reset_at — if cachedQuota already says we are
-   *   limited further in the future (e.g. weekly bucket), keep that.
+   * - Never shrinks an existing lock — if cachedQuota already says the window
+   *   is spent until further in the future (e.g. weekly bucket), keep that.
+   * - Never extends a lock to the window's reset_at while that window still
+   *   has room (not limit_reached, not 100% used) unless the 429 says the
+   *   window is spent (`windowExhausted`). Other 429s (an image TPM limit, a
+   *   burst limit) last as long as their hint, else the short backoff:
+   *   `reset_at` holds the window's natural reset time even when nothing is
+   *   limited, and copying it locked a 17%-used account for a whole week.
    * - Does NOT mutate `entry.status`; pool exclusion happens via
    *   {@link hasReachedCachedQuota}.
    *
@@ -309,7 +327,7 @@ export class AccountRegistry {
   applyRateLimit429(
     entryId: string,
     backoffSeconds: number,
-    options?: { retryAfterSec?: number; resetsAtSec?: number; countRequest?: boolean },
+    options?: RateLimit429Options,
   ): boolean {
     const entry = this.accounts.get(entryId);
     if (!entry) return false;
@@ -334,8 +352,9 @@ export class AccountRegistry {
       code_review_rate_limit: null,
     };
 
+    const windowSpent = options?.windowExhausted === true || isWindowSpent(quota.rate_limit, nowSec);
     const existingResetAt = quota.rate_limit.reset_at;
-    const finalResetAt = existingResetAt != null && existingResetAt > newResetAt
+    const finalResetAt = windowSpent && existingResetAt != null && existingResetAt > newResetAt
       ? existingResetAt
       : newResetAt;
 
@@ -344,6 +363,7 @@ export class AccountRegistry {
       allowed: false,
       limit_reached: true,
       used_percent: Math.max(quota.rate_limit.used_percent ?? 0, 100),
+      remaining_percent: 0,
       reset_at: finalResetAt,
     };
     entry.cachedQuota = quota;
@@ -363,7 +383,7 @@ export class AccountRegistry {
     entryId: string,
     limitId: string,
     backoffSeconds: number,
-    options?: { retryAfterSec?: number; resetsAtSec?: number; countRequest?: boolean },
+    options?: RateLimit429Options,
   ): boolean {
     const entry = this.accounts.get(entryId);
     if (!entry) return false;
@@ -388,8 +408,10 @@ export class AccountRegistry {
     };
     const limits = quota.rate_limits_by_limit_id ?? {};
     const existing = limits[limitId];
+    // Same rule as applyRateLimit429: only a spent bucket keeps its own reset_at.
+    const bucketSpent = options?.windowExhausted === true || isWindowSpent(existing, nowSec);
     const existingResetAt = existing?.reset_at;
-    const finalResetAt = existingResetAt != null && existingResetAt > newResetAt
+    const finalResetAt = bucketSpent && existingResetAt != null && existingResetAt > newResetAt
       ? existingResetAt
       : newResetAt;
 

@@ -17,6 +17,8 @@ import {
   isEarlyServerError,
   isTokenInvalidError,
   isModelNotSupportedError,
+  isImageModelRateLimitError,
+  isUsageLimitReachedError,
 } from "../../proxy/error-classification.js";
 import { PreviousResponseWebSocketError, type CodexApiError } from "../../proxy/codex-api.js";
 import {
@@ -179,10 +181,30 @@ export function handleCodexApiError(
   }
 
   // 2. Rate-limited — write into cachedQuota.rate_limit (single source of
-  // truth). applyRateLimit429 internally never shrinks an existing reset_at,
-  // so a fresh secondary-window lock survives a stale primary 429.
+  // truth). applyRateLimit429 never shrinks an existing lock, so a fresh
+  // secondary-window lock survives a stale primary 429, and only runs a lock
+  // to the window's reset_at when the window is spent (see windowExhausted).
   if (err.status === 429) {
     const retryAfterSec = extractRetryAfterSec(err.body);
+    // An image-model limit (`gpt-image` TPM) belongs to the image tool, not to
+    // this account's usage windows, and clears within seconds. Locking the
+    // account for it took text traffic offline too, so just move this request
+    // to another account and leave the account's quota alone.
+    if (isImageModelRateLimitError(err)) {
+      console.warn(
+        `[${tag}] Account ${entryId} (${email}) | 429 image-model rate limit` +
+          (retryAfterSec != null ? ` (retry in ${retryAfterSec.toFixed(1)}s)` : "") +
+          `, account not locked, trying different account...`,
+      );
+      return { action: "retry", releaseBeforeRetry: true, status: 429, message: err.message, useFormat429: true };
+    }
+    // `usage_limit_reached` is upstream saying the window itself is spent, so
+    // that lock may run to the window's reset_at; any other 429 may not.
+    const lockOptions = {
+      retryAfterSec,
+      countRequest: true,
+      ...(isUsageLimitReachedError(err) ? { windowExhausted: true } : {}),
+    };
     const limitId = getRateLimitIdForModel(model);
     // If this account was billing credits past its weekly cap, upstream just
     // refused that too — stop routing to it until the retry hint passes.
@@ -191,9 +213,9 @@ export function handleCodexApiError(
       console.warn(`[${tag}] Account ${entryId} (${email}) | credit fallback suspended after 429`);
     }
     if (limitId) {
-      pool.applyAdditionalRateLimit429(entryId, limitId, { retryAfterSec, countRequest: true });
+      pool.applyAdditionalRateLimit429(entryId, limitId, lockOptions);
     } else {
-      pool.applyRateLimit429(entryId, { retryAfterSec, countRequest: true });
+      pool.applyRateLimit429(entryId, lockOptions);
     }
     const backoffDisplay = retryAfterSec != null ? Math.round(retryAfterSec) : null;
     console.warn(

@@ -689,6 +689,7 @@ describe("proxy-handler integration", () => {
     expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e1", {
       retryAfterSec: 471284,
       countRequest: true,
+      windowExhausted: true,
     });
     // Second account succeeds — release called with usage
     expect(accountPool.release).toHaveBeenCalledWith("e2", {
@@ -745,6 +746,7 @@ describe("proxy-handler integration", () => {
     expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e1", {
       retryAfterSec: 123,
       countRequest: true,
+      windowExhausted: true,
     });
     expect(accountPool.release).toHaveBeenCalledTimes(1);
     expect(accountPool.release).toHaveBeenCalledWith("e2", {
@@ -824,8 +826,8 @@ describe("proxy-handler integration", () => {
 
     // Both accounts marked rate limited
     expect(accountPool.applyRateLimit429).toHaveBeenCalledTimes(2);
-    expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e1", { retryAfterSec: 100, countRequest: true });
-    expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e2", { retryAfterSec: 100, countRequest: true });
+    expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e1", { retryAfterSec: 100, countRequest: true, windowExhausted: true });
+    expect(accountPool.applyRateLimit429).toHaveBeenCalledWith("e2", { retryAfterSec: 100, countRequest: true, windowExhausted: true });
     expect(accountPool.release).not.toHaveBeenCalled();
   });
 
