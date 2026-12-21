@@ -283,5 +283,47 @@ describeIfShell.each(ENTRYPOINTS)("config seeding in %s", (entrypoint) => {
       expect(readFileSync(join(fixture.configDir, "default.yaml"), "utf8")).toBe("image: default\n");
       expect(out).toContain("1 missing file(s) seeded");
     });
+
+    it("seeds model-pricing.yaml when CODEX_PROXY_BUILTIN_DEFAULTS_DIR is empty or whitespace-only", () => {
+      for (const value of ["", "   \t  "]) {
+        const fixture = makeFixture({
+          defaults: {
+            "default.yaml": "image: default\n",
+            "model-pricing.yaml": "models: {}\n",
+          },
+          config: {},
+        });
+
+        const out = runSeedBlock(entrypoint, fixture, { CODEX_PROXY_BUILTIN_DEFAULTS_DIR: value });
+
+        expect(readFileSync(join(fixture.configDir, "default.yaml"), "utf8")).toBe("image: default\n");
+        expect(readFileSync(join(fixture.configDir, "model-pricing.yaml"), "utf8")).toBe("models: {}\n");
+        expect(out).toContain("2 missing file(s) seeded");
+      }
+    });
+
+    it("does not redirect non-pricing DEFAULTS_DIR seeding when CODEX_PROXY_BUILTIN_DEFAULTS_DIR is customized", () => {
+      const fixture = makeFixture({
+        defaults: { "should-not-be-seeded.yaml": "from-custom-builtin-dir\n" },
+        config: {},
+      });
+      if (!shell) throw new Error("sh is not available");
+      const scriptPath = join(tmpBase, `seed-block-custom-builtin-${entrypoint.replace(/[\\/]/g, "_")}.sh`);
+      writeFileSync(scriptPath, `#!/bin/sh\nset -e\n${extractSeedBlock(entrypoint)}\n`);
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CODEX_ENTRYPOINT_CONFIG_DIR: fixture.configDir,
+        CODEX_PROXY_BUILTIN_DEFAULTS_DIR: fixture.defaultsDir,
+      };
+      delete env.CODEX_ENTRYPOINT_DEFAULTS_DIR;
+      const result = spawnSync(shell, [scriptPath], {
+        env,
+        encoding: "utf-8",
+        timeout: 5000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(existsSync(join(fixture.configDir, "should-not-be-seeded.yaml"))).toBe(false);
+    });
   });
 });

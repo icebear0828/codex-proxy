@@ -8,6 +8,7 @@ data/
 /public/
 docs/*
 !docs/MULTI_AGENT_WORKFLOW.md
+!docs/PRICING_DEFAULTS_COMPAT.md
 bin/*
 !bin/README.md
 .env

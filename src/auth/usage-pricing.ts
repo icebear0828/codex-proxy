@@ -36,8 +36,30 @@ const MODEL_SUFFIX_PATTERN = /-(?:fast|flex|max|ultra|persistent|none|minimal|lo
 export const BUILTIN_DEFAULTS_DIR_ENV = "CODEX_PROXY_BUILTIN_DEFAULTS_DIR";
 
 let dynamicPricingCatalog: PricingCatalog | null = null;
-/** One-shot notice so a stale stock seed is visible in container logs without spam. */
+/** One-shot notices so container logs report migration status without spam. */
 let reportedStaleStockSeed = false;
+let reportedCustomLegacyPricing = false;
+
+class PricingFileError extends Error {
+  readonly filePath: string;
+
+  constructor(filePath: string, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "PricingFileError";
+    this.filePath = filePath;
+  }
+}
+
+const PRICING_WARN_COOLDOWN_MS = 5 * 60_000;
+const lastPricingWarnAt = new Map<string, number>();
+
+function warnPricingOnce(signature: string, message: string): void {
+  const now = Date.now();
+  const last = lastPricingWarnAt.get(signature);
+  if (last !== undefined && now - last < PRICING_WARN_COOLDOWN_MS) return;
+  lastPricingWarnAt.set(signature, now);
+  console.warn(message);
+}
 
 export function setDynamicPricingCatalog(catalog: PricingCatalog | null): void {
   dynamicPricingCatalog = catalog;
@@ -113,22 +135,72 @@ function resolveBuiltinDefaultsDir(): string | null {
   return resolve(raw);
 }
 
+interface LoadedBuiltinCatalog {
+  catalog: PricingCatalog;
+  hash: string;
+}
+
 /**
  * Load the pricing catalog baked into the image (`<defaults>/model-pricing.yaml`).
  *
- * A missing or unreadable image default is never fatal: the caller falls back to
- * the config volume / dynamic catalog exactly as before.
+ * A missing or unreadable image default is never fatal: emit a single deduped
+ * warning and let the caller fall back to the config volume / dynamic catalog.
  */
-function loadBuiltinPricingCatalog(defaultsDir: string): PricingCatalog | null {
+function loadBuiltinPricingCatalog(defaultsDir: string): LoadedBuiltinCatalog | null {
   const builtinPath = resolve(defaultsDir, PRICE_FILE_YAML);
-  if (!existsSync(builtinPath)) return null;
+  if (!existsSync(builtinPath)) {
+    warnPricingOnce(
+      `builtin-missing|${builtinPath}`,
+      `[pricing] built-in defaults not found at ${builtinPath}; falling back to config volume / dynamic catalog`,
+    );
+    return null;
+  }
   try {
-    const parsed: unknown = yaml.load(readFileSync(builtinPath, "utf8"));
-    return parsePricingMapping(parsed, builtinPath);
+    const text = readFileSync(builtinPath, "utf8");
+    const parsed: unknown = yaml.load(text);
+    return {
+      catalog: parsePricingMapping(parsed, builtinPath),
+      hash: hashPricingYaml(text),
+    };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    console.warn(`[pricing] ignoring unreadable built-in defaults at ${builtinPath}: ${reason}`);
+    warnPricingOnce(
+      `builtin-invalid|${builtinPath}|${reason}`,
+      `[pricing] ignoring unreadable built-in defaults at ${builtinPath}: ${reason}`,
+    );
     return null;
+  }
+}
+
+interface LoadedOverrideCatalog {
+  catalog: PricingCatalog | null;
+  error: PricingFileError | null;
+}
+
+function loadOverrideCatalog(overridePath: string): LoadedOverrideCatalog {
+  if (!existsSync(overridePath)) return { catalog: null, error: null };
+  try {
+    const parsed: unknown = yaml.load(readFileSync(overridePath, "utf8"));
+    // Treat an empty / comments-only override file (or an empty `models:` key)
+    // as a no-op instead of throwing away the rest of the pricing catalog.
+    if (parsed === undefined || parsed === null) {
+      return { catalog: null, error: null };
+    }
+    if (isRecord(parsed)) {
+      const keys = Object.keys(parsed);
+      if (keys.length === 0 || (keys.length === 1 && keys[0] === "models" && (parsed.models === undefined || parsed.models === null))) {
+        return { catalog: null, error: null };
+      }
+    }
+    return {
+      catalog: parsePricingMapping(parsed, PRICE_FILE_OVERRIDE_YAML),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      catalog: null,
+      error: new PricingFileError(overridePath, err),
+    };
   }
 }
 
@@ -159,12 +231,13 @@ export function loadPricingCatalog(configDir = getConfigDir(), dataDir = getData
   // Image defaults only participate for the live config directory: a custom
   // configDir (isolated test fixtures, embedded layouts) must keep behaving
   // exactly as it did before built-in defaults existed.
-  const builtinCatalog = isDefaultConfigDir
+  const builtinResult = isDefaultConfigDir
     ? (() => {
         const dir = resolveBuiltinDefaultsDir();
         return dir ? loadBuiltinPricingCatalog(dir) : null;
       })()
     : null;
+  const builtinCatalog = builtinResult?.catalog ?? null;
 
   // 1. Load the config-volume catalog: YAML first, then JSON (historical precedence).
   //    A recognized stock YAML copy is ignored in built-in mode so that a stale
@@ -172,33 +245,63 @@ export function loadPricingCatalog(configDir = getConfigDir(), dataDir = getData
   let localCatalog: PricingCatalog | null = null;
   if (existsSync(yamlPath)) {
     const text = readFileSync(yamlPath, "utf8");
-    const isStockRelease = builtinCatalog !== null && isKnownStockPricingYaml(text);
-    if (!isStockRelease) {
-      localCatalog = parsePricingMapping(yaml.load(text), PRICE_FILE_YAML);
-    } else if (!reportedStaleStockSeed) {
-      reportedStaleStockSeed = true;
-      console.info(
-        `[pricing] ${yamlPath} is an unmodified stock catalog from an older release; using the image defaults instead (file left untouched)`,
-      );
+    const textHash = builtinResult !== null ? hashPricingYaml(text) : null;
+    const matchesBuiltin = builtinResult !== null && textHash === builtinResult.hash;
+    const isHistoricalStock = builtinResult !== null && !matchesBuiltin && textHash !== null && STOCK_MODEL_PRICING_SHA256.has(textHash);
+
+    if (matchesBuiltin) {
+      // Identical to the running image's built-in defaults (e.g. unmounted
+      // container or upgrade with unchanged catalog): use built-in quietly.
+    } else if (isHistoricalStock) {
+      if (!reportedStaleStockSeed) {
+        reportedStaleStockSeed = true;
+        console.info(
+          `[pricing] ${yamlPath} is an unmodified stock catalog from an older release; using the image defaults instead (file left untouched)`,
+        );
+      }
+    } else {
+      try {
+        localCatalog = parsePricingMapping(yaml.load(text), PRICE_FILE_YAML);
+      } catch (err) {
+        throw new PricingFileError(yamlPath, err);
+      }
+      if (builtinResult !== null && !reportedCustomLegacyPricing) {
+        reportedCustomLegacyPricing = true;
+        console.info(
+          `[pricing] ${yamlPath} differs from built-in defaults; keeping it authoritative for its models. To follow future image price updates while pinning specific models, move custom entries to ${overridePath} and remove ${yamlPath}`,
+        );
+      }
     }
   } else if (existsSync(jsonPath)) {
-    const parsed: unknown = JSON.parse(readFileSync(jsonPath, "utf8"));
-    localCatalog = parsePricingMapping(parsed, PRICE_FILE_JSON);
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(jsonPath, "utf8"));
+      localCatalog = parsePricingMapping(parsed, PRICE_FILE_JSON);
+    } catch (err) {
+      throw new PricingFileError(jsonPath, err);
+    }
   }
 
   // 2. Explicit override file: same schema, may list only the models to pin.
-  const overrideCatalog = existsSync(overridePath)
-    ? parsePricingMapping(yaml.load(readFileSync(overridePath, "utf8")), PRICE_FILE_OVERRIDE_YAML)
-    : null;
+  const overrideResult = loadOverrideCatalog(overridePath);
 
   // If a custom configDir is passed (e.g. isolated test fixtures), return local directly
   if (!isDefaultConfigDir) {
-    if (!localCatalog && !overrideCatalog) {
-      throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
+    if (overrideResult.error) {
+      if (localCatalog) {
+        warnPricingOnce(
+          `override-invalid|${overridePath}|${overrideResult.error.message}`,
+          `[pricing] ignoring invalid override at ${overridePath}: ${overrideResult.error.message} — falling back to base pricing catalog`,
+        );
+      } else {
+        throw overrideResult.error;
+      }
+    }
+    if (!localCatalog && !overrideResult.catalog) {
+      throw new PricingFileError(yamlPath, `${PRICE_FILE_YAML} must contain a models mapping`);
     }
     return createPricingCatalog({
       ...(localCatalog ?? {}),
-      ...(overrideCatalog ?? {}),
+      ...(overrideResult.catalog ?? {}),
     });
   }
 
@@ -217,26 +320,33 @@ export function loadPricingCatalog(configDir = getConfigDir(), dataDir = getData
   }
 
   // 4. Merge lowest → highest: dynamic, image defaults, config volume, override.
-  const hasSource =
+  const hasBaseSource =
     (fallbackCatalog !== null && Object.keys(fallbackCatalog).length > 0) ||
     builtinCatalog !== null ||
-    localCatalog !== null ||
-    overrideCatalog !== null;
+    localCatalog !== null;
 
-  if (!hasSource) {
-    throw new Error(`${PRICE_FILE_YAML} must contain a models mapping`);
+  if (overrideResult.error) {
+    if (hasBaseSource) {
+      warnPricingOnce(
+        `override-invalid|${overridePath}|${overrideResult.error.message}`,
+        `[pricing] ignoring invalid override at ${overridePath}: ${overrideResult.error.message} — falling back to base pricing catalog`,
+      );
+    } else {
+      throw overrideResult.error;
+    }
+  }
+
+  if (!hasBaseSource && overrideResult.catalog === null) {
+    throw new PricingFileError(yamlPath, `${PRICE_FILE_YAML} must contain a models mapping`);
   }
 
   return createPricingCatalog({
     ...(fallbackCatalog ?? {}),
     ...(builtinCatalog ?? {}),
     ...(localCatalog ?? {}),
-    ...(overrideCatalog ?? {}),
+    ...(overrideResult.catalog ?? {}),
   });
 }
-
-const PRICING_WARN_COOLDOWN_MS = 5 * 60_000;
-const lastPricingWarnAt = new Map<string, number>();
 
 /**
  * Report a pricing-catalog load failure with the resolved file path.
@@ -247,21 +357,19 @@ const lastPricingWarnAt = new Map<string, number>();
  * per (path, reason), so a caller that retries on every request stays quiet.
  */
 export function warnPricingLoadFailure(error: unknown, configDir = getConfigDir()): void {
-  const path = resolve(configDir, PRICE_FILE);
+  const path = error instanceof PricingFileError ? error.filePath : resolve(configDir, PRICE_FILE);
   const reason = error instanceof Error ? error.message : String(error);
-  const signature = `${path}|${reason}`;
-  const now = Date.now();
-  const last = lastPricingWarnAt.get(signature);
-  if (last !== undefined && now - last < PRICING_WARN_COOLDOWN_MS) return;
-  lastPricingWarnAt.set(signature, now);
-  console.warn(
+  warnPricingOnce(
+    `${path}|${reason}`,
     `[pricing] cannot load ${path}: ${reason} — usage is still recorded, but estimated costs stay unavailable until the file loads`,
   );
 }
 
-/** Test hook: clear the pricing-warning dedupe state. */
+/** Test hook: clear the pricing-warning dedupe state and one-shot notices. */
 export function resetPricingLoadWarnings(): void {
   lastPricingWarnAt.clear();
+  reportedStaleStockSeed = false;
+  reportedCustomLegacyPricing = false;
 }
 
 export function resolveModelPricing(model: string, catalog: PricingCatalog): ModelPricing | null {

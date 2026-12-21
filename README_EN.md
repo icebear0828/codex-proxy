@@ -637,8 +637,8 @@ The cost-estimation price table (USD per 1M tokens) is merged in this order, las
 Compatibility rules in Docker built-in mode:
 
 - A config-volume `model-pricing.yaml` that is **byte-for-byte one of this project's released versions** (built-in SHA-256 allowlist; only CRLF is normalized to LF before hashing) is recognized as a stale seed copy and ignored in favor of the image's newer values. The file is **never deleted or modified**, so no manual cleanup is needed when upgrading.
-- Anything else — even a comment or whitespace tweak — counts as a user edit and stays authoritative for the models it lists; image defaults only fill in the models it does not mention. To go back to image prices entirely, delete that file (or move the prices you want to keep into `model-pricing.override.yaml`).
-- If the image-baked file is missing or unparsable, the config-volume catalog is used instead with a single warning; startup is never blocked.
+- Anything else — even a comment or whitespace tweak — counts as a user edit and stays authoritative for the models it lists (with a one-time migration notice); image defaults only fill in the models it does not mention. To go back to image prices entirely, delete that file (or move the prices you want to keep into `model-pricing.override.yaml`).
+- If the image-baked file is missing or unparsable, the config-volume catalog is used instead with a single deduplicated warning; startup is never blocked. An empty/comments-only `model-pricing.override.yaml` is treated as a no-op, and a malformed override warns once and falls back to the base catalog whenever one is available.
 
 Source / non-Docker deployments are unchanged: `config/model-pricing.yaml` (or `.json`) remains the only price source and the dynamic catalog only fills in missing models. An explicit custom config directory (test fixtures, embedded layouts) still reads only that directory and never participates in built-in mode.
 

@@ -33,7 +33,7 @@ fi
 # is skipped — nested files and every other default are still seeded.
 # >>> config-seed
 BUILTIN_DEFAULTS_DIR="${CODEX_PROXY_BUILTIN_DEFAULTS_DIR:-}"
-DEFAULTS_DIR="${CODEX_ENTRYPOINT_DEFAULTS_DIR:-${BUILTIN_DEFAULTS_DIR:-/defaults}}"
+DEFAULTS_DIR="${CODEX_ENTRYPOINT_DEFAULTS_DIR:-/defaults}"
 CONFIG_DIR="${CODEX_ENTRYPOINT_CONFIG_DIR:-/app/config}"
 
 seed_config_defaults() {
@@ -61,13 +61,13 @@ seed_config_defaults() {
 }
 
 if [ -d "$DEFAULTS_DIR" ]; then
-  seed_builtin_pricing=0
-  if [ -n "$BUILTIN_DEFAULTS_DIR" ]; then
-    seed_builtin_pricing=1
+  skip_builtin_pricing=0
+  if [ -n "$(printf '%s' "$BUILTIN_DEFAULTS_DIR" | tr -d '[:space:]')" ]; then
+    skip_builtin_pricing=1
   fi
   before=$(find "$CONFIG_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
   if mkdir -p "$CONFIG_DIR"; then
-    seed_config_defaults "$DEFAULTS_DIR" "$CONFIG_DIR" "$seed_builtin_pricing"
+    seed_config_defaults "$DEFAULTS_DIR" "$CONFIG_DIR" "$skip_builtin_pricing"
     after=$(find "$CONFIG_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
     seeded=$((after - before))
     # Stay quiet when there is nothing to do: tooling reads this container's

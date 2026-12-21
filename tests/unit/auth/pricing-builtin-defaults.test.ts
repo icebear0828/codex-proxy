@@ -17,7 +17,7 @@
  * the repository's `config/` directory.
  */
 
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -30,7 +30,9 @@ import {
   loadPricingCatalog,
   normalizePricingYaml,
   resetDynamicPricingCatalog,
+  resetPricingLoadWarnings,
   setDynamicPricingCatalog,
+  warnPricingLoadFailure,
 } from "@src/auth/usage-pricing.js";
 
 const STOCK_FIXTURE = fileURLToPath(
@@ -79,7 +81,9 @@ function writeBuiltinCatalog(entries: Record<string, number>): void {
 beforeEach(() => {
   delete process.env[BUILTIN_DEFAULTS_DIR_ENV];
   resetDynamicPricingCatalog();
+  resetPricingLoadWarnings();
   rmSync(configDir, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true });
   rmSync(otherConfigDir, { recursive: true, force: true });
   rmSync(builtinDir, { recursive: true, force: true });
   mkdirSync(configDir, { recursive: true });
@@ -87,9 +91,14 @@ beforeEach(() => {
   mkdirSync(builtinDir, { recursive: true });
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 afterAll(() => {
   delete process.env[BUILTIN_DEFAULTS_DIR_ENV];
   resetDynamicPricingCatalog();
+  resetPricingLoadWarnings();
   rmSync(tmpBase, { recursive: true, force: true });
 });
 
@@ -246,5 +255,142 @@ describe("built-in pricing defaults", () => {
 
     expect(catalog["gpt-fixture"]?.input_usd_per_million).toBe(12);
     expect(catalog["gpt-builtin-only"]).toBeUndefined();
+  });
+
+  it("applies model-pricing.override.yaml in non-built-in mode and custom configDir", () => {
+    writeCatalog(configDir, "model-pricing.yaml", catalogYaml({ "gpt-a": 5, "gpt-b": 6 }));
+    writeCatalog(configDir, "model-pricing.override.yaml", catalogYaml({ "gpt-b": 9 }));
+
+    const defaultCatalog = loadPricingCatalog();
+    expect(defaultCatalog["gpt-a"]?.input_usd_per_million).toBe(5);
+    expect(defaultCatalog["gpt-b"]?.input_usd_per_million).toBe(9);
+
+    writeCatalog(otherConfigDir, "model-pricing.yaml", catalogYaml({ "gpt-x": 4, "gpt-y": 8 }));
+    writeCatalog(otherConfigDir, "model-pricing.override.yaml", catalogYaml({ "gpt-y": 15 }));
+    writeBuiltinCatalog({ "gpt-builtin-only": 7 });
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    const customCatalog = loadPricingCatalog(otherConfigDir);
+    expect(customCatalog["gpt-x"]?.input_usd_per_million).toBe(4);
+    expect(customCatalog["gpt-y"]?.input_usd_per_million).toBe(15);
+    expect(customCatalog["gpt-builtin-only"]).toBeUndefined();
+  });
+
+  it("warns once when built-in defaults file is missing and falls back to config volume", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeCatalog(configDir, "model-pricing.yaml", STOCK_YAML);
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(5);
+    expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(5);
+
+    const warnings = warnSpy.mock.calls.map(([msg]) => String(msg));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("[pricing]");
+    expect(warnings[0]).toContain(join(builtinDir, "model-pricing.yaml"));
+  });
+
+  it("deduplicates warnings when built-in defaults file is unreadable", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeCatalog(configDir, "model-pricing.yaml", STOCK_YAML);
+    writeCatalog(builtinDir, "model-pricing.yaml", "models: [not-a-mapping\n");
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(5);
+    expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(5);
+
+    const warnings = warnSpy.mock.calls.map(([msg]) => String(msg));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("[pricing]");
+    expect(warnings[0]).toContain(join(builtinDir, "model-pricing.yaml"));
+  });
+
+  it("treats empty or comments-only model-pricing.override.yaml as a no-op", () => {
+    writeBuiltinCatalog({ "gpt-6.1-sol": 2 });
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    for (const body of ["", "# temporarily commented out\n", "models:\n  # none\n"]) {
+      writeCatalog(configDir, "model-pricing.override.yaml", body);
+      expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(2);
+    }
+  });
+
+  it("warns once and falls back to base catalog when model-pricing.override.yaml is malformed", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeBuiltinCatalog({ "gpt-6.1-sol": 2, "gpt-6-luna": 0.1 });
+    writeCatalog(
+      configDir,
+      "model-pricing.override.yaml",
+      "models:\n  gpt-6-luna:\n    input_usd_per_million: 0.05\n",
+    );
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    expect(loadPricingCatalog()["gpt-6.1-sol"]?.input_usd_per_million).toBe(2);
+    expect(loadPricingCatalog()["gpt-6-luna"]?.input_usd_per_million).toBe(0.1);
+
+    const warnings = warnSpy.mock.calls.map(([msg]) => String(msg));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("model-pricing.override.yaml");
+
+    // A misspelled top-level key (e.g. `model:` instead of `models:`) must warn,
+    // not be silently ignored as an empty override.
+    warnSpy.mockClear();
+    resetPricingLoadWarnings();
+    writeCatalog(
+      configDir,
+      "model-pricing.override.yaml",
+      "model:\n  gpt-6-luna:\n    input_usd_per_million: 0.05\n    cached_input_usd_per_million: 0.005\n    output_usd_per_million: 0.2\n",
+    );
+    expect(loadPricingCatalog()["gpt-6-luna"]?.input_usd_per_million).toBe(0.1);
+    expect(warnSpy.mock.calls).toHaveLength(1);
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain("model-pricing.override.yaml");
+  });
+
+  it("reports the override file path when an invalid override is the only catalog source", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeCatalog(configDir, "model-pricing.override.yaml", "models: [broken\n");
+
+    let caught: unknown;
+    try {
+      loadPricingCatalog();
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    warnPricingLoadFailure(caught);
+    const warnings = warnSpy.mock.calls.map(([msg]) => String(msg));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(join(configDir, "model-pricing.override.yaml"));
+    expect(warnings[0]).not.toContain(join(configDir, "model-pricing.yaml"));
+  });
+
+  it("logs stale-seed notice once, migration hint once for edits, and stays quiet when volume matches image", () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    process.env[BUILTIN_DEFAULTS_DIR_ENV] = builtinDir;
+
+    // 1. Volume file identical to current image default (e.g. unmounted container
+    //    or upgrade with unchanged catalog): no stale-seed or migration log.
+    writeCatalog(builtinDir, "model-pricing.yaml", STOCK_YAML);
+    writeCatalog(configDir, "model-pricing.yaml", STOCK_YAML);
+    loadPricingCatalog();
+    expect(infoSpy).not.toHaveBeenCalled();
+
+    // 2. Older stock release differing from current image: one-shot stale-seed notice.
+    writeBuiltinCatalog({ "gpt-6.1-sol": 2 });
+    loadPricingCatalog();
+    loadPricingCatalog();
+    const staleLogs = infoSpy.mock.calls.map(([msg]) => String(msg));
+    expect(staleLogs).toHaveLength(1);
+    expect(staleLogs[0]).toContain("unmodified stock catalog");
+
+    // 3. User-edited file differing from both stock list and current image: one-shot migration hint.
+    infoSpy.mockClear();
+    writeCatalog(configDir, "model-pricing.yaml", catalogYaml({ "gpt-6.1-sol": 42 }));
+    loadPricingCatalog();
+    loadPricingCatalog();
+    const customLogs = infoSpy.mock.calls.map(([msg]) => String(msg));
+    expect(customLogs).toHaveLength(1);
+    expect(customLogs[0]).toContain("model-pricing.override.yaml");
   });
 });
