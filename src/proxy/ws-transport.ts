@@ -512,7 +512,6 @@ async function openOneShotWs(
     ws.on("message", (data: Buffer | string) => {
       if (streamClosed) return;
       const raw = typeof data === "string" ? data : data.toString("utf-8");
-      console.log(`[WS-Message] 📥 Frame received. Raw length: ${raw.length}, snippet: ${raw.slice(0, 120)}`);
 
       let msg: Record<string, unknown> | null = null;
       let type = "unknown";
