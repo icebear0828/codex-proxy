@@ -10,6 +10,7 @@ import {
   applyBackendModelsForPlan,
   hasAccountSnapshots,
   OFFICIAL_CATALOG_PLAN,
+  prunePlanSnapshots,
   removePlanSnapshot,
 } from "./model-store.js";
 import { toBackendModelEntries, type OfficialCatalogSync } from "./official-model-catalog.js";
@@ -119,8 +120,21 @@ export class ModelFetcher {
     }
 
     // Real account data is available now: retire the credential-free fallback
-    // so the advertised catalog reflects what these accounts can actually use.
-    if (anySuccess) removePlanSnapshot(OFFICIAL_CATALOG_PLAN);
+    // and prune orphaned plan snapshots no longer present in the account pool
+    // so the advertised catalog reflects what current accounts can actually use.
+    if (anySuccess) {
+      removePlanSnapshot(OFFICIAL_CATALOG_PLAN);
+      const activePlans = new Set<string>(planAccounts.map((pa) => pa.planType));
+      if (typeof this.pool.getAccounts === "function") {
+        for (const acct of this.pool.getAccounts()) {
+          if (acct.planType) activePlans.add(acct.planType);
+        }
+      }
+      const pruned = prunePlanSnapshots(activePlans);
+      if (pruned.length > 0) {
+        console.log(`[ModelFetcher] Pruned orphaned plan snapshot(s): ${pruned.join(", ")}`);
+      }
+    }
 
     return anySuccess;
   }

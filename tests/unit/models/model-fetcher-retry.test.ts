@@ -22,6 +22,7 @@ vi.mock("@src/proxy/codex-api.js", () => ({
 vi.mock("@src/models/model-store.js", () => ({
   applyBackendModelsForPlan: vi.fn(),
   hasAccountSnapshots: vi.fn(() => false),
+  prunePlanSnapshots: vi.fn(() => []),
   removePlanSnapshot: vi.fn(),
   OFFICIAL_CATALOG_PLAN: "official",
 }));
@@ -40,6 +41,7 @@ import {
 import {
   applyBackendModelsForPlan,
   hasAccountSnapshots,
+  prunePlanSnapshots,
   removePlanSnapshot,
 } from "@src/models/model-store.js";
 import type { OfficialCatalogSync } from "@src/models/official-model-catalog.js";
@@ -211,5 +213,28 @@ describe("model-fetcher retry logic", () => {
     expect(applyBackendModelsForPlan).toHaveBeenCalledWith("team", [{ slug: "gpt-6.1-sol" }]);
     expect(applyBackendModelsForPlan).not.toHaveBeenCalledWith("official", expect.anything());
     expect(removePlanSnapshot).toHaveBeenCalledWith("official");
+    expect(prunePlanSnapshots).toHaveBeenCalledWith(new Set(["team"]));
+  });
+
+  it("prunes orphaned plan snapshots while retaining plans still present in the pool", async () => {
+    const pool = {
+      isAuthenticated: vi.fn(() => true),
+      getDistinctPlanAccounts: vi.fn(() => [
+        { planType: "plus", entryId: "e1", token: "t1", accountId: "a1" },
+      ]),
+      getAccounts: vi.fn(() => [
+        { id: "e1", planType: "plus", status: "active" },
+        { id: "e2", planType: "team", status: "rate_limited" },
+      ]),
+      release: vi.fn(),
+    } as unknown as AccountPool;
+
+    mockGetModels.mockResolvedValue([{ slug: "gpt-6.2-sol" }]);
+    vi.mocked(prunePlanSnapshots).mockReturnValue(["prolite"]);
+
+    startModelRefresh(pool, mockCookieJar);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(prunePlanSnapshots).toHaveBeenCalledWith(new Set(["plus", "team"]));
   });
 });

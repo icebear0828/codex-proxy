@@ -35,6 +35,13 @@ export interface RespondWithPreviousResponseNotFoundOptions {
   message?: string;
 }
 
+export interface RespondWithModelNotAvailableForPlanOptions {
+  c: Context;
+  model: string;
+  activePlans: string[];
+  entitledPlans: string[];
+}
+
 export function buildAccountExhaustionDetail(summary: AccountPoolSummary, message: string): string {
   const parts: string[] = [];
   if (summary.rate_limited) parts.push(`${summary.rate_limited} rate-limited`);
@@ -96,6 +103,29 @@ export function respondWithPreviousResponseNotFound(
       code: "previous_response_not_found",
       param: "previous_response_id",
       message: detail,
+    },
+  });
+}
+
+/**
+ * Return HTTP 400 when healthy active accounts exist in the pool, but none of
+ * their plans are entitled to the requested model (#906). Avoids misleadingly
+ * reporting "All accounts are expired or rate-limited".
+ */
+export function respondWithModelNotAvailableForPlan(
+  options: RespondWithModelNotAvailableForPlanOptions,
+): Response {
+  const { c, model, activePlans, entitledPlans } = options;
+  const activeLabel = activePlans.join(", ");
+  const entitledLabel = entitledPlans.join(", ");
+  c.status(400);
+  return c.json({
+    type: "error",
+    error: {
+      type: "invalid_request_error",
+      code: "model_not_available_for_plan",
+      param: "model",
+      message: `Model "${model}" is not available for active account plan(s) (${activeLabel}); entitled plan(s): ${entitledLabel}.`,
     },
   });
 }

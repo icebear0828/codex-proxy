@@ -9,6 +9,7 @@ import { readFileSync, existsSync } from "fs";
 import { resolve } from "path";
 import { homedir } from "os";
 import { getConfig } from "../config.js";
+import { triggerImmediateRefresh } from "../models/model-fetcher.js";
 import { curlFetchPost, type CurlFetchResponse } from "../tls/curl-fetch.js";
 import { withDirectFallback, isCloudflareChallengeResponse, isProxyNetworkError, isSafeToRetryRefresh } from "../tls/direct-fallback.js";
 import { getProxyUrl } from "../tls/proxy.js";
@@ -559,6 +560,7 @@ export function startOAuthFlow(
     const entryId = pool.addAccount(accessToken, refreshToken);
     scheduler.scheduleOne(entryId, accessToken);
     markSessionCompleted(state);
+    triggerImmediateRefresh();
     console.log(`[Auth] OAuth via callback server — account ${entryId} added`);
   });
   return { authUrl, state };

@@ -206,9 +206,12 @@ describe("plan routing through proxy handler", () => {
     );
 
     const res = await app.request("/test", { method: "POST" });
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error.message).toContain("No account");
+    expect(body.error.code).toBe("model_not_available_for_plan");
+    expect(body.error.message).toContain("gpt-5.4");
+    expect(body.error.message).toContain("free");
+    expect(body.error.message).toContain("team");
   });
 
   it("free-only pool + model in both plans → 200", async () => {
@@ -253,7 +256,9 @@ describe("plan routing through proxy handler", () => {
 
     // Blocked — free can't use team-only model
     const res1 = await app.request("/test", { method: "POST" });
-    expect(res1.status).toBe(503);
+    expect(res1.status).toBe(400);
+    const body1 = await res1.json();
+    expect(body1.error.code).toBe("model_not_available_for_plan");
 
     // Backend refresh: free now has gpt-5.4
     applyBackendModelsForPlan("free", [

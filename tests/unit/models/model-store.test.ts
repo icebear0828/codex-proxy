@@ -69,6 +69,8 @@ import {
   KNOWN_OFFICIAL_MODELS,
   applyBackendModelsForPlan,
   hasAccountSnapshots,
+  isPlanFetched,
+  prunePlanSnapshots,
   removePlanSnapshot,
 } from "@src/models/model-store.js";
 
@@ -1178,6 +1180,27 @@ aliases: {}
       expect(getModelPlanTypes("gpt-5.3-codex")).toEqual([]);
       expect(isRecognizedModelName("gpt-5.3-codex")).toBe(true);
       expect(getModelInfo("gpt-5.3-codex")).toBeUndefined();
+    });
+
+    it("prunePlanSnapshots drops orphaned plans from catalog and modelPlanIndex", () => {
+      loadStaticModels("/tmp/test-config");
+
+      applyBackendModelsForPlan("prolite", [
+        { slug: "gpt-5.3-codex", display_name: "Codex" },
+        { slug: "gpt-5.4", display_name: "GPT-5.4" },
+      ]);
+      applyBackendModelsForPlan("plus", [
+        { slug: "gpt-5.4", display_name: "GPT-5.4" },
+      ]);
+
+      const removed = prunePlanSnapshots(new Set(["plus"]));
+      expect(removed).toEqual(["prolite"]);
+      expect(isPlanFetched("prolite")).toBe(false);
+      expect(isPlanFetched("plus")).toBe(true);
+      expect(getModelPlanTypes("gpt-5.3-codex")).toEqual([]);
+      expect(getModelPlanTypes("gpt-5.4")).toEqual(["plus"]);
+      expect(getModelInfo("gpt-5.3-codex")).toBeUndefined();
+      expect(getModelInfo("gpt-5.4")).toBeDefined();
     });
   });
 });
