@@ -56,6 +56,9 @@ server:
   proxy_api_key: null
   trust_proxy: false
   cors_allow_null_origin: false
+ws_pool:
+  # Opt in only for custom codex-responses gateways with Responses WebSocket support.
+  codex_responses: false
 logs:
   enabled: false
   capacity: 2000

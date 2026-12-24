@@ -28,8 +28,10 @@ export type UpstreamRouteMatch =
 export class UpstreamRouter {
   private apiKeyPool: ApiKeyPool | null = null;
   private adapterFactory: AdapterFactory | null = null;
-  /** Cache: apiKeyEntry.id → adapter instance. Invalidated when key or proxyId changes. */
-  private dynamicAdapters = new Map<string, { apiKey: string; proxyId?: string | null; adapter: UpstreamAdapter }>();
+  /** A change to the credential, gateway or proxy invalidates connection affinity. */
+  private dynamicAdapters = new Map<string,
+    Pick<ApiKeyEntry, "apiKey" | "proxyId" | "baseUrl" | "wire"> & { adapter: UpstreamAdapter }
+  >();
 
   private splitExplicitProvider(model: string): { tag: string; bareModel: string } | null {
     const colonIdx = model.indexOf(":");
@@ -56,15 +58,15 @@ export class UpstreamRouter {
     this.adapterFactory = factory;
   }
 
-  resolveMatch(model: string): UpstreamRouteMatch {
-    return this.resolveMatchInternal(model.trim(), new Set<string>());
+  resolveMatch(model: string, preferredEntryId?: string): UpstreamRouteMatch {
+    return this.resolveMatchInternal(model.trim(), new Set<string>(), preferredEntryId);
   }
 
   recordApiKeyUsage(entryId: string, usage: { input_tokens?: number; output_tokens?: number }, imageRequest = false): void {
     this.apiKeyPool?.recordUsage(entryId, usage, imageRequest);
   }
 
-  private resolveMatchInternal(model: string, seenAliases: Set<string>): UpstreamRouteMatch {
+  private resolveMatchInternal(model: string, seenAliases: Set<string>, preferredEntryId?: string): UpstreamRouteMatch {
     const explicitProvider = this.splitExplicitProvider(model);
 
     if (this.apiKeyPool && this.adapterFactory) {
@@ -73,7 +75,10 @@ export class UpstreamRouter {
           ? this.apiKeyPool.getByModel(candidate).filter((entry) => entry.provider === "antigravity")
           : this.apiKeyPool.getByModel(candidate);
         if (entries.length > 0) {
-          const entry = pickLeastRecentlyUsed(entries);
+          // A WS continuation must stay on the same still-eligible credential.
+          const preferred = preferredEntryId ? entries.find((e) => e.id === preferredEntryId) : undefined;
+          if (preferredEntryId && !preferred) return { kind: "not-found" };
+          const entry = preferred ?? pickLeastRecentlyUsed(entries);
           this.apiKeyPool.markUsed(entry.id);
           return {
             kind: "api-key",
@@ -101,7 +106,7 @@ export class UpstreamRouter {
         return { kind: "not-found" };
       }
       seenAliases.add(model);
-      const match = this.resolveMatchInternal(aliasTarget, seenAliases);
+      const match = this.resolveMatchInternal(aliasTarget, seenAliases, preferredEntryId);
       return withResolvedModel(match, match.kind === "not-found" ? aliasTarget : match.resolvedModel ?? aliasTarget);
     }
 
@@ -112,7 +117,7 @@ export class UpstreamRouter {
         return { kind: "not-found" };
       }
       seenAliases.add(suffixBase);
-      const match = this.resolveMatchInternal(suffixAliasTarget, seenAliases);
+      const match = this.resolveMatchInternal(suffixAliasTarget, seenAliases, preferredEntryId);
       if (match.kind === "codex") {
         return withResolvedModel(match, match.resolvedModel ?? suffixAliasTarget);
       }
@@ -175,9 +180,11 @@ export class UpstreamRouter {
 
   private getOrCreateDynamicAdapter(entry: ApiKeyEntry): UpstreamAdapter {
     const cached = this.dynamicAdapters.get(entry.id);
-    if (cached && cached.apiKey === entry.apiKey && cached.proxyId === entry.proxyId) return cached.adapter;
+    if (cached && cached.apiKey === entry.apiKey && cached.proxyId === entry.proxyId
+      && cached.baseUrl === entry.baseUrl && cached.wire === entry.wire) return cached.adapter;
     const adapter = this.adapterFactory!(entry);
-    this.dynamicAdapters.set(entry.id, { apiKey: entry.apiKey, proxyId: entry.proxyId, adapter });
+    const { apiKey, proxyId, baseUrl, wire } = entry;
+    this.dynamicAdapters.set(entry.id, { apiKey, proxyId, baseUrl, wire, adapter });
     return adapter;
   }
 }

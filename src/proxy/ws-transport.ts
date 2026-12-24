@@ -94,7 +94,8 @@ function classifyWsErrorEvent(msg: Record<string, unknown>): { status: number } 
 }
 
 function isTerminalWsEvent(type: string): boolean {
-  return type === "response.completed" || type === "response.failed" || type === "error";
+  return type === "response.completed" || type === "response.incomplete" ||
+    type === "response.failed" || type === "error";
 }
 
 function isEarlyMetadataWsEvent(type: string): boolean {
@@ -135,6 +136,7 @@ export const loadWebSocketModule = getWS;
 /** Flat WebSocket message format expected by the Codex backend. */
 export interface WsCreateRequest {
   type: "response.create";
+  generate?: false;
   model: string;
   instructions: string;
   input: CodexInputItem[];
@@ -203,17 +205,18 @@ async function buildWsConstructorOpts(
  *  Connects + waits for OPEN before returning so callers can immediately
  *  send. The PersistentWs is constructed up-front so its `upgrade` listener
  *  catches the initial response headers (which carry rate-limit data). */
-async function createPersistentWsConnection(opts: {
+export async function createPersistentWsConnection(opts: {
   wsUrl: string;
   headers: Record<string, string>;
   proxyUrl: string | null | undefined;
   entryId: string;
   poolKey: string;
   hooks: PersistentWsHooks;
+  handshakeTimeout?: number;
 }): Promise<PersistentWs> {
   const WS = await getWS();
   const wsOpts = await buildWsConstructorOpts(WS, opts.headers, opts.proxyUrl);
-  const ws = new WS(opts.wsUrl, wsOpts);
+  const ws = new WS(opts.wsUrl, opts.handshakeTimeout ? { ...wsOpts, handshakeTimeout: opts.handshakeTimeout } : wsOpts);
 
   // Construct PersistentWs first so its upgrade/error/close handlers attach
   // before the WebSocket handshake completes.

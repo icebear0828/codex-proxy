@@ -102,6 +102,8 @@ Google Gemini 互換インターフェース。
 - クライアントは `response.create` JSON フレームを送信します。
 - プロキシはリクエストを実行し、SSE の `data:` JSON ペイロードを個別の WebSocket テキストフレームとしてクライアントにストリーミングします。
 
+`wire: codex-responses` のカスタム API キーでは、`data/local.yaml` の `ws_pool` で `enabled: true` のまま `codex_responses: true` を設定すると有効になります（既定では無効）。同じ接続で `store: false` と直近の `previous_response_id` を指定し、ツールの結果など新しい入力だけを送信します。プロキシは上流の切断に備え、クライアント接続ごとに最大 8 MiB の履歴をメモリに保持します。`previous_response_not_found` を受け取った場合は ID を外して全履歴を再送してください。HTTP クライアントには影響しません。
+
 ### POST /v1/images/generations
 OpenAI Images API 互換の画像生成インターフェース。
 

@@ -152,7 +152,8 @@ function classifyWsErrorEvent(msg: Record<string, unknown>): { status: number; c
 }
 
 function isTerminalWsEvent(type: string): boolean {
-  return type === "response.completed" || type === "response.failed" || type === "error";
+  return type === "response.completed" || type === "response.incomplete" ||
+    type === "response.failed" || type === "error";
 }
 
 function isEarlyMetadataWsEvent(type: string): boolean {
@@ -318,6 +319,7 @@ export class PersistentWs {
     onRateLimits: ((rl: ParsedRateLimit) => void) | undefined;
     reused: boolean;
     responseStartTimeoutMs?: number;
+    onSent?: (bytes: number) => void;
   }): Promise<Response> {
     if (!this.busy) {
       throw new Error("PersistentWs.send called without prior tryAcquire");
@@ -379,7 +381,9 @@ export class PersistentWs {
       });
 
       try {
-        this.ws.send(JSON.stringify(opts.request));
+        const frame = JSON.stringify(opts.request);
+        this.ws.send(frame);
+        opts.onSent?.(Buffer.byteLength(frame));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         this.busy = false;

@@ -22,7 +22,11 @@ import { errorHandler } from "../middleware/error-handler.js";
 import { prepareSchema, isRecord } from "../translation/shared-utils.js";
 import { parseModelName, resolveModelId, buildDisplayModelName, isRequestableModel } from "../models/model-store.js";
 import { handleProxyRequest } from "./shared/proxy-handler.js";
+import { CodexResponsesUpstream } from "../proxy/codex-responses-upstream.js";
+import type { CodexResponsesSession } from "../proxy/codex-responses-session.js";
+import { respondWithPreviousResponseNotFound } from "./shared/proxy-error-response.js";
 import { handleDirectRequest } from "./shared/direct-request-handler.js";
+import { resolvePromptCacheIdentity } from "./shared/proxy-session-helpers.js";
 import { getApiKeyLogAccount } from "./shared/log-account.js";
 import type { UpstreamRouter } from "../proxy/upstream-router.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
@@ -158,11 +162,22 @@ export function createResponsesRoutes(
       });
     }
 
-    const routeMatch = upstreamRouter?.resolveMatch(rawModel)
+    // Only the internal WS bridge can supply this per-socket binding.
+    const session: CodexResponsesSession | undefined = c.env?.codexResponsesSession;
+    const previousId = typeof body.previous_response_id === "string" ? body.previous_response_id : undefined;
+    // Only the relay's own latest response is pinned; other ids route normally.
+    const preferred = session?.ownerEntryId(previousId);
+    const routeMatch = upstreamRouter?.resolveMatch(rawModel, preferred)
       ?? (isRequestableModel(rawModel)
         ? { kind: "codex" as const }
         : { kind: "not-found" as const });
 
+    const gateway = session && routeMatch.kind === "api-key" && routeMatch.adapter instanceof CodexResponsesUpstream
+      ? { session, adapter: routeMatch.adapter, entryId: routeMatch.entry.id }
+      : undefined;
+    if (preferred && previousId && (gateway?.entryId !== preferred || body.store === true)) {
+      return respondWithPreviousResponseNotFound({ c, previousResponseId: previousId });
+    }
     if (routeMatch.kind === "not-found") {
       c.status(404);
       return c.json({
@@ -334,7 +349,7 @@ export function createResponsesRoutes(
       };
     }
 
-    const clientWantsStream = body.stream === true;
+    const clientWantsStream = body.stream === true || Boolean(gateway);
     const proxyReq = {
       codexRequest,
       model: displayModel,
@@ -360,10 +375,22 @@ export function createResponsesRoutes(
     if (routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter") {
       const directModel = routeMatch.resolvedModel ?? rawModel;
       const directReq = { ...proxyReq, model: directModel, codexRequest: { ...codexRequest, model: directModel } };
+      let upstream = routeMatch.adapter;
+      let clientConversationId: string | undefined;
+      if (gateway && !codexRequest.store) {
+        if (previousId && !gateway.session.canContinue(gateway.adapter, directReq.codexRequest)) {
+          return respondWithPreviousResponseNotFound({ c, previousResponseId: previousId });
+        }
+        upstream = gateway.session.bind(
+          gateway.adapter, gateway.entryId, directReq.codexRequest,
+          resolvePromptCacheIdentity(directReq.codexRequest).conversationId, body.generate === false,
+        );
+        clientConversationId = gateway.session.conversationId;
+      }
       return handleDirectRequest({
         c,
-        upstream: routeMatch.adapter,
-        req: directReq,
+        upstream,
+        req: { ...directReq, clientConversationId },
         fmt: PASSTHROUGH_FORMAT,
         account: getApiKeyLogAccount(routeMatch.kind === "api-key" ? routeMatch.entry : undefined),
         onUsage: routeMatch.kind === "api-key" && routeMatch.entry.provider === "antigravity"

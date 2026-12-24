@@ -247,6 +247,8 @@ export const ConfigSchema = z.object({
    *  turns. See `src/proxy/ws-pool.ts` for the rationale. */
   ws_pool: z.object({
     enabled: z.boolean().default(true),
+    /** Relay client WebSockets to custom codex-responses API-key gateways. */
+    codex_responses: z.boolean().default(false),
     /** Hard upper bound per connection. Server enforces a 60-min cap; we
      *  close 5 min early to avoid disrupting in-flight requests. */
     max_age_ms: z.number().int().positive().default(3_300_000),
