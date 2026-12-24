@@ -23,6 +23,11 @@ FROM node:22-alpine
 # Falls back to package.json at runtime if not set.
 ARG PROXY_VERSION=unknown
 
+# Image-baked config defaults (created at the end of this stage, same contract as
+# the main image): the server reads e.g. model-pricing.yaml from here instead of
+# requiring it to be seeded into the mounted config volume (#907).
+ENV CODEX_PROXY_BUILTIN_DEFAULTS_DIR=/defaults
+
 ENV CODEX_PROXY_HOST=0.0.0.0 \
     NODE_ENV=production \
     PROXY_VERSION=${PROXY_VERSION}

@@ -1,2 +1,4 @@
 *.sh eol=lf
 *.mjs eol=lf
+# Hash-checked byte for byte; a CRLF checkout would change the digest.
+tests/_fixtures/pricing/*.yaml eol=lf

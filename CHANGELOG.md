@@ -8,7 +8,9 @@
 
 ## [Unreleased]
 
-> 暂无已记录的变更。
+### Fixed
+
+- Docker 升级镜像后成本估算不再停留在旧单价（#907）：定价表改为直接读取镜像内的 `/defaults/model-pricing.yaml`，不再补种进配置卷；旧镜像补种且未改动的副本会被识别并忽略，用户改过的文件仍然生效。新增 `config/model-pricing.override.yaml` 用于按模型覆盖价格。（`src/auth/usage-pricing.ts`、`docker-entrypoint.sh`、`scripts/docker/lite-entrypoint.sh`）
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 

@@ -24,13 +24,23 @@ fi
 # `cp -rn` skips an existing destination directory whole, which would miss
 # files added inside an existing subdirectory (e.g. prompts/). The path
 # overrides exist so this block can be exercised outside a container.
+#
+# The shipped pricing catalog is the one exception: when the image sets
+# CODEX_PROXY_BUILTIN_DEFAULTS_DIR (both Dockerfiles point it at /defaults) the
+# server reads /defaults/model-pricing.yaml directly, so the top-level
+# model-pricing.yaml is NOT seeded into the volume (#907). Seeding it produced a
+# stale copy that shadowed every later price update. A top-level
+# model-pricing.json is skipped for the same reason (the server falls back to it
+# when no YAML exists). Nested files and every other default are still seeded.
 # >>> config-seed
+BUILTIN_DEFAULTS_DIR="${CODEX_PROXY_BUILTIN_DEFAULTS_DIR:-}"
 DEFAULTS_DIR="${CODEX_ENTRYPOINT_DEFAULTS_DIR:-/defaults}"
 CONFIG_DIR="${CODEX_ENTRYPOINT_CONFIG_DIR:-/app/config}"
 
 seed_config_defaults() {
   src_dir="$1"
   dst_dir="$2"
+  skip_builtin_pricing="${3:-0}"
   for entry in "$src_dir"/*; do
     [ -e "$entry" ] || continue
     name=$(basename "$entry")
@@ -38,10 +48,13 @@ seed_config_defaults() {
       if mkdir -p "$dst_dir/$name" 2>/dev/null; then
         # Run recursive calls in a subshell: POSIX sh has no portable `local`,
         # and the child must not overwrite this frame's loop variables.
-        ( seed_config_defaults "$entry" "$dst_dir/$name" )
+        ( seed_config_defaults "$entry" "$dst_dir/$name" 0 )
       else
         echo "[Init] WARNING: cannot create $dst_dir/$name — skipping that subtree" >&2
       fi
+    elif [ "$skip_builtin_pricing" = "1" ] && { [ "$name" = "model-pricing.yaml" ] || [ "$name" = "model-pricing.json" ]; }; then
+      # Built-in mode: the image copy is authoritative and read from /defaults.
+      continue
     elif [ ! -e "$dst_dir/$name" ]; then
       cp "$entry" "$dst_dir/$name" 2>/dev/null || echo "[Init] WARNING: cannot copy $entry to $dst_dir/$name" >&2
     fi
@@ -49,9 +62,13 @@ seed_config_defaults() {
 }
 
 if [ -d "$DEFAULTS_DIR" ]; then
+  skip_builtin_pricing=0
+  if [ -n "$(printf '%s' "$BUILTIN_DEFAULTS_DIR" | tr -d '[:space:]')" ]; then
+    skip_builtin_pricing=1
+  fi
   before=$(find "$CONFIG_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
   if mkdir -p "$CONFIG_DIR"; then
-    seed_config_defaults "$DEFAULTS_DIR" "$CONFIG_DIR"
+    seed_config_defaults "$DEFAULTS_DIR" "$CONFIG_DIR" "$skip_builtin_pricing"
     after=$(find "$CONFIG_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
     seeded=$((after - before))
     # Stay quiet when there is nothing to do: tooling reads this container's

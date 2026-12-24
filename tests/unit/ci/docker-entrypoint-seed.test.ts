@@ -79,18 +79,23 @@ function makeFixture(options: {
   return { defaultsDir, configDir };
 }
 
-function runSeedBlock(entrypoint: string, fixture: SeedFixture): string {
+function runSeedBlock(entrypoint: string, fixture: SeedFixture, extraEnv: Record<string, string> = {}): string {
   if (!shell) throw new Error("sh is not available");
   const scriptPath = join(tmpBase, `seed-block-${entrypoint.replace(/[\\/]/g, "_")}.sh`);
   // `set -e` mirrors the entrypoints' own shell options, so a block that would
   // abort the real entrypoint on a no-op or a failure also fails here.
   writeFileSync(scriptPath, `#!/bin/sh\nset -e\n${extractSeedBlock(entrypoint)}\n`);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    CODEX_ENTRYPOINT_DEFAULTS_DIR: fixture.defaultsDir,
+    CODEX_ENTRYPOINT_CONFIG_DIR: fixture.configDir,
+  };
+  // Built-in mode is opt-in per image; never inherit it from the host running
+  // the tests (Docker images set it, a dev shell normally does not).
+  delete env.CODEX_PROXY_BUILTIN_DEFAULTS_DIR;
+  Object.assign(env, extraEnv);
   const result = spawnSync(shell, [scriptPath], {
-    env: {
-      ...process.env,
-      CODEX_ENTRYPOINT_DEFAULTS_DIR: fixture.defaultsDir,
-      CODEX_ENTRYPOINT_CONFIG_DIR: fixture.configDir,
-    },
+    env,
     encoding: "utf-8",
     timeout: 5000,
   });
@@ -225,5 +230,114 @@ describeIfShell.each(ENTRYPOINTS)("config seeding in %s", (entrypoint) => {
 
     expect(out).toContain("WARNING");
     expect(readFileSync(blockerFile, "utf8")).toBe("file\n");
+  });
+
+  // #907: Docker images read the shipped pricing catalog from /defaults instead
+  // of seeding it, so a stale seed can never shadow a newer price table.
+  describe("with built-in pricing defaults", () => {
+    const builtinEnv = { CODEX_PROXY_BUILTIN_DEFAULTS_DIR: "/defaults" };
+
+    it("does not seed the top-level model-pricing.yaml on a fresh mount", () => {
+      const fixture = makeFixture({
+        defaults: {
+          "default.yaml": "image: default\n",
+          "model-pricing.yaml": "models: {}\n",
+          "prompts/p.md": "new prompt\n",
+        },
+        config: {},
+      });
+
+      const out = runSeedBlock(entrypoint, fixture, builtinEnv);
+
+      expect(existsSync(join(fixture.configDir, "model-pricing.yaml"))).toBe(false);
+      // Every other default is seeded exactly as before.
+      expect(readFileSync(join(fixture.configDir, "default.yaml"), "utf8")).toBe("image: default\n");
+      expect(readFileSync(join(fixture.configDir, "prompts", "p.md"), "utf8")).toBe("new prompt\n");
+      expect(out).toContain("2 missing file(s) seeded");
+    });
+
+    it("does not seed a top-level model-pricing.json either", () => {
+      const fixture = makeFixture({
+        defaults: { "default.yaml": "image: default\n", "model-pricing.json": "{}\n" },
+        config: {},
+      });
+
+      runSeedBlock(entrypoint, fixture, builtinEnv);
+
+      // The runtime falls back to the JSON catalog when no YAML exists, so a
+      // seeded copy would shadow the image prices just like the YAML did.
+      expect(existsSync(join(fixture.configDir, "model-pricing.json"))).toBe(false);
+      expect(existsSync(join(fixture.configDir, "default.yaml"))).toBe(true);
+    });
+
+    it("skips only the top-level file, not nested files with the same name", () => {
+      const fixture = makeFixture({
+        defaults: {
+          "a/nested/model-pricing.yaml": "nested\n",
+          "model-pricing.yaml": "top-level\n",
+        },
+        config: {},
+      });
+
+      runSeedBlock(entrypoint, fixture, builtinEnv);
+
+      expect(existsSync(join(fixture.configDir, "model-pricing.yaml"))).toBe(false);
+      expect(readFileSync(join(fixture.configDir, "a", "nested", "model-pricing.yaml"), "utf8")).toBe("nested\n");
+    });
+
+    it("never overwrites an existing user-pinned model-pricing.yaml", () => {
+      const fixture = makeFixture({
+        defaults: { "model-pricing.yaml": "image\n", "default.yaml": "image: default\n" },
+        config: { "model-pricing.yaml": "user-pinned: true\n" },
+      });
+
+      const out = runSeedBlock(entrypoint, fixture, builtinEnv);
+
+      expect(readFileSync(join(fixture.configDir, "model-pricing.yaml"), "utf8")).toBe("user-pinned: true\n");
+      expect(readFileSync(join(fixture.configDir, "default.yaml"), "utf8")).toBe("image: default\n");
+      expect(out).toContain("1 missing file(s) seeded");
+    });
+
+    it("seeds model-pricing.yaml when CODEX_PROXY_BUILTIN_DEFAULTS_DIR is empty or whitespace-only", () => {
+      for (const value of ["", "   \t  "]) {
+        const fixture = makeFixture({
+          defaults: {
+            "default.yaml": "image: default\n",
+            "model-pricing.yaml": "models: {}\n",
+          },
+          config: {},
+        });
+
+        const out = runSeedBlock(entrypoint, fixture, { CODEX_PROXY_BUILTIN_DEFAULTS_DIR: value });
+
+        expect(readFileSync(join(fixture.configDir, "default.yaml"), "utf8")).toBe("image: default\n");
+        expect(readFileSync(join(fixture.configDir, "model-pricing.yaml"), "utf8")).toBe("models: {}\n");
+        expect(out).toContain("2 missing file(s) seeded");
+      }
+    });
+
+    it("does not redirect non-pricing DEFAULTS_DIR seeding when CODEX_PROXY_BUILTIN_DEFAULTS_DIR is customized", () => {
+      const fixture = makeFixture({
+        defaults: { "should-not-be-seeded.yaml": "from-custom-builtin-dir\n" },
+        config: {},
+      });
+      if (!shell) throw new Error("sh is not available");
+      const scriptPath = join(tmpBase, `seed-block-custom-builtin-${entrypoint.replace(/[\\/]/g, "_")}.sh`);
+      writeFileSync(scriptPath, `#!/bin/sh\nset -e\n${extractSeedBlock(entrypoint)}\n`);
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CODEX_ENTRYPOINT_CONFIG_DIR: fixture.configDir,
+        CODEX_PROXY_BUILTIN_DEFAULTS_DIR: fixture.defaultsDir,
+      };
+      delete env.CODEX_ENTRYPOINT_DEFAULTS_DIR;
+      const result = spawnSync(shell, [scriptPath], {
+        env,
+        encoding: "utf-8",
+        timeout: 5000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(existsSync(join(fixture.configDir, "should-not-be-seeded.yaml"))).toBe(false);
+    });
   });
 });

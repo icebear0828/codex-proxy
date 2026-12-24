@@ -810,7 +810,26 @@ for await (const chunk of stream) {
 
 > **重要**：不要直接修改 `config/default.yaml`，该文件会在版本更新时被覆盖。自定义配置请通过 Dashboard 设置面板修改（自动保存到 `data/local.yaml`），或手动创建 `data/local.yaml` 写入需要覆盖的字段。`data/` 目录不受更新影响。
 
-> **Docker 部署的差异**：容器启动时只从镜像内的默认配置**按文件补种**缺失项（`cp -rn`，只补不覆盖）。因此升级镜像后新增的默认配置文件（如 `model-pricing.yaml`）会自动出现在已有配置卷中，而你改过的文件不会被覆盖；反过来说，`config/` 卷里已存在的旧默认值也不会随镜像更新。无论哪种部署方式，自定义配置都请写入 `data/local.yaml`。
+> **Docker 部署的差异**：容器启动时只从镜像内的默认配置**按文件补种**缺失项（只补不覆盖）。因此升级镜像后新增的默认配置文件会自动出现在已有配置卷中，而你改过的文件不会被覆盖。唯一例外是模型定价表 `model-pricing.yaml`：镜像设置了 `CODEX_PROXY_BUILTIN_DEFAULTS_DIR=/defaults`，服务端直接从镜像内读取它，**不再把它补种进配置卷**，所以价格表始终跟随镜像版本（见下节）。无论哪种部署方式，自定义配置都请写入 `data/local.yaml`。
+
+### 模型定价与覆盖（model-pricing）
+
+估算成本用的价格表（USD / 百万 token）按以下顺序合并，越靠后优先级越高：
+
+1. 动态远程价格表（LiteLLM / OpenRouter 定时同步，缓存于 `data/model-pricing-cache.json`）——最低回退；
+2. 镜像内置的 `model-pricing.yaml`（Docker 镜像中为 `/defaults/model-pricing.yaml`，目录由 `CODEX_PROXY_BUILTIN_DEFAULTS_DIR` 指定）；
+3. 配置卷中的 `config/model-pricing.yaml`（没有 YAML 时回退到 `config/model-pricing.json`，保持旧行为）；
+4. 显式覆盖文件 `config/model-pricing.override.yaml`——最高优先级，只需写要改的模型（每个模型仍需写全三个单价字段），其余模型沿用下层结果。
+
+Docker 内置模式下的兼容规则：
+
+- 配置卷里的 `model-pricing.yaml` 若**逐字节等于本项目历史上发布过的某个版本**（内置 SHA-256 白名单，比较前只把 CRLF 归一化为 LF），会被判定为旧镜像补种的过期副本，直接忽略并改用镜像内的新价格；**该文件不会被删除或修改**，迁移时无需手工清理。
+- 其他任何内容（哪怕只改了注释或空白）都视为用户自定义，对它列出的模型保持权威，镜像内置价格只补齐它没写的模型，并打印一条迁移提示。想完全回到镜像价格，删除该文件即可（或把要保留的自定义价格搬到 `model-pricing.override.yaml`）。
+- 镜像内置文件缺失或无法解析时退回配置卷价格表，只打印一条去重警告，不影响启动；`model-pricing.override.yaml` 为空或纯注释时视为无覆盖，若格式无效且存在基础价格表，则打印一次警告并回退基础价格表，避免整套定价归零。
+
+源码 / 非 Docker 部署行为不变：`config/model-pricing.yaml`（或 `.json`）仍是唯一价格来源，动态价格表只补齐缺失模型；显式传入的自定义配置目录（测试夹具、内嵌布局）依旧只读取该目录自身，不参与镜像内置模式。
+
+旧配置文件不会被修改或删除；如果降级到旧镜像，它仍会按旧规则读取配置卷中的文件。完整兼容矩阵与白名单维护规则见 `docs/PRICING_DEFAULTS_COMPAT.md`。
 
 ### CORS 允许主机
 
