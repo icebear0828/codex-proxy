@@ -62,7 +62,8 @@ interface ResponsesStreamError {
 }
 
 function isTerminalResponsesEvent(event: string): boolean {
-  return event === "response.completed" || event === "response.failed" || event === "error";
+  return event === "response.completed" || event === "response.incomplete" ||
+    event === "response.failed" || event === "error";
 }
 
 function extractResponseIdFromEventData(data: unknown): string | null {

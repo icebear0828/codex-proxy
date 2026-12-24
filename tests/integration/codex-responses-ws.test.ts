@@ -11,6 +11,7 @@ import { ApiKeyPool } from "@src/auth/api-key-pool.js";
 import { AccountPool } from "@src/auth/account-pool.js";
 import { loadStaticModels } from "@src/models/model-store.js";
 import { createRuntimeUpstreamRouter } from "@src/proxy/upstream-router-bootstrap.js";
+import { _resetAllConversationQuarantines } from "@src/proxy/conversation-quarantine.js";
 import { _resetWsPoolForTests, getWsPool } from "@src/proxy/ws-pool.js";
 import type { WsCreateRequest } from "@src/proxy/ws-transport.js";
 import { createResponsesRoutes } from "@src/routes/responses.js";
@@ -59,6 +60,7 @@ describe("custom codex-responses WS relay", () => {
   let rejectNext: string | undefined;
   let handshakeStatus: number | undefined;
   let client: WebSocket;
+  let incompleteNext: boolean;
 
   async function connect() {
     const ws = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/v1/responses`);
@@ -76,6 +78,7 @@ describe("custom codex-responses WS relay", () => {
     seen = [];
     post.mockReset();
     rejectNext = undefined;
+    incompleteNext = false;
     handshakeStatus = undefined;
     gateway = new WebSocketServer({
       host: "127.0.0.1", port: 0, path: "/v1/responses",
@@ -94,6 +97,14 @@ describe("custom codex-responses WS relay", () => {
         if (rejectNext) {
           ws.send(JSON.stringify({ type: "error", error: { code: rejectNext, message: "rejected" } }));
           rejectNext = undefined;
+          return;
+        }
+        if (incompleteNext) {
+          incompleteNext = false;
+          ws.send(JSON.stringify({
+            type: "response.incomplete",
+            response: { id: "cut", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] },
+          }));
           return;
         }
         const output = seen.at(-1)?.generate === false ? [] : [seen.length === 1 ? call : answer];
@@ -200,6 +211,72 @@ describe("custom codex-responses WS relay", () => {
     expect(await turn(client, result, "r1")).toMatchObject({ status: 429 });
     expect(seen).toHaveLength(2);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("treats response.incomplete as terminal and keeps the socket usable", async () => {
+    incompleteNext = true;
+    const frames: string[] = [];
+    client.on("message", (raw) => frames.push((JSON.parse(raw.toString()) as { type: string }).type));
+    expect((await turn(client, first)).type).toBe("response.incomplete");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(frames).toEqual(["response.incomplete"]);
+    expect((await turn(client, first)).response?.id).toBe("r2");
+    expect(incoming).toHaveLength(1);
+  });
+
+  it("leaves continuations of responses it does not own to the normal route", async () => {
+    await turn(client, first);
+    post.mockImplementation(() => ({
+      status: 200, headers: new Headers(),
+      body: new Response(`event: response.completed\ndata: ${JSON.stringify(completed("stored", [answer]))}\n\n`).body,
+    }));
+    const send = async (previous?: string) => {
+      const next = once(client, "message");
+      client.send(JSON.stringify({
+        type: "response.create", model, input: [first], store: true, stream: true, previous_response_id: previous,
+      }));
+      const [frame] = await next;
+      return JSON.parse(frame.toString()) as { type: string; code?: string };
+    };
+    expect((await send()).type).toBe("response.completed");
+    expect((await send("stored")).type).toBe("response.completed");
+    expect(JSON.parse(post.mock.calls[1][2])).toMatchObject({ previous_response_id: "stored" });
+    // The relay's own store:false id still cannot be continued as a stored one.
+    expect(await send("r1")).toMatchObject({ code: "previous_response_not_found" });
+  });
+
+  it("keeps the policy quarantine across sockets when the client sends no cache key", async () => {
+    config.policy_guard = {
+      enabled: true, ttl_seconds: 3600, status_codes: [], error_codes: ["cyber_policy"], message_patterns: [],
+    };
+    try {
+      const flagged = { role: "user", content: "content the gateway rejects" };
+      const send = async (ws: WebSocket) => {
+        const next = once(ws, "message");
+        ws.send(JSON.stringify({ type: "response.create", model, input: [flagged], store: false, stream: true }));
+        await next;
+      };
+      rejectNext = "cyber_policy";
+      await send(client);
+      await new Promise((r) => setTimeout(r, 50));
+      await send(await connect());
+      expect(seen).toHaveLength(1);
+    } finally {
+      config.policy_guard.enabled = false;
+      _resetAllConversationQuarantines();
+    }
+  });
+
+  it("does not share an upstream identity between keyless sockets with the same opening", async () => {
+    const send = async (ws: WebSocket) => {
+      const next = once(ws, "message");
+      ws.send(JSON.stringify({ type: "response.create", model, input: [first], store: false, stream: true }));
+      await next;
+    };
+    await send(client);
+    await send(await connect());
+    expect(seen[0].prompt_cache_key).toBeTruthy();
+    expect(seen[1].prompt_cache_key).not.toBe(seen[0].prompt_cache_key);
   });
 
   it("uses only full HTTP bodies when the gateway does not upgrade", async () => {

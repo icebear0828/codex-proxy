@@ -94,7 +94,8 @@ function classifyWsErrorEvent(msg: Record<string, unknown>): { status: number } 
 }
 
 function isTerminalWsEvent(type: string): boolean {
-  return type === "response.completed" || type === "response.failed" || type === "error";
+  return type === "response.completed" || type === "response.incomplete" ||
+    type === "response.failed" || type === "error";
 }
 
 function isEarlyMetadataWsEvent(type: string): boolean {

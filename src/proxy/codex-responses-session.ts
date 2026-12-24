@@ -34,7 +34,15 @@ export class CodexResponsesSession {
   private cacheKey?: string;
   private httpOnly = false;
   private owner?: CodexResponsesUpstream;
-  entryId?: string;
+  private entryId?: string;
+  /** Local policy-quarantine identity. Unlike the per-socket upstream key, it
+   * survives a reconnect when the client sends no prompt_cache_key. */
+  conversationId?: string;
+
+  /** Credential that must serve this continuation, if this session owns it. */
+  ownerEntryId(previousResponseId: string | undefined): string | undefined {
+    return previousResponseId && previousResponseId === this.lastId ? this.entryId : undefined;
+  }
 
   close(): void {
     this.ws?.closeGracefully();
@@ -47,6 +55,7 @@ export class CodexResponsesSession {
     this.cacheKey = undefined;
     this.owner = undefined;
     this.entryId = undefined;
+    this.conversationId = undefined;
   }
 
   canContinue(adapter: UpstreamAdapter, req: CodexResponsesRequest): boolean {
@@ -56,7 +65,9 @@ export class CodexResponsesSession {
 
   /** The router caches adapters across clients. Bind only this request, without
    * putting mutable connection state on the shared adapter. */
-  bind(adapter: CodexResponsesUpstream, entryId: string, req: CodexResponsesRequest, warmup: boolean): UpstreamAdapter {
+  bind(
+    adapter: CodexResponsesUpstream, entryId: string, req: CodexResponsesRequest, conversationId: string, warmup: boolean,
+  ): UpstreamAdapter {
     if (!req.previous_response_id) {
       const key = req.prompt_cache_key || this.poolKey;
       if (adapter !== this.owner || req.model !== this.model || key !== this.cacheKey) this.close();
@@ -65,13 +76,14 @@ export class CodexResponsesSession {
       this.owner = adapter;
       this.model = req.model;
       this.cacheKey = key;
+      this.conversationId = conversationId;
     }
-    // Use the same identity for the direct handler's policy checks and upstream.
-    req.prompt_cache_key = this.cacheKey;
+    const cacheKey = this.cacheKey;
     const session = this;
     return {
       tag: adapter.tag,
-      createResponse: (request, signal) => adapter.createResponse(request, signal, this, warmup),
+      createResponse: (request, signal) =>
+        adapter.createResponse({ ...request, prompt_cache_key: cacheKey }, signal, this, warmup),
       async *parseStream(response) {
         const done: unknown[] = [];
         for await (const event of adapter.parseStream(response)) {
