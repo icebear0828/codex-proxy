@@ -256,6 +256,20 @@ describeIfShell.each(ENTRYPOINTS)("config seeding in %s", (entrypoint) => {
       expect(out).toContain("2 missing file(s) seeded");
     });
 
+    it("does not seed a top-level model-pricing.json either", () => {
+      const fixture = makeFixture({
+        defaults: { "default.yaml": "image: default\n", "model-pricing.json": "{}\n" },
+        config: {},
+      });
+
+      runSeedBlock(entrypoint, fixture, builtinEnv);
+
+      // The runtime falls back to the JSON catalog when no YAML exists, so a
+      // seeded copy would shadow the image prices just like the YAML did.
+      expect(existsSync(join(fixture.configDir, "model-pricing.json"))).toBe(false);
+      expect(existsSync(join(fixture.configDir, "default.yaml"))).toBe(true);
+    });
+
     it("skips only the top-level file, not nested files with the same name", () => {
       const fixture = makeFixture({
         defaults: {

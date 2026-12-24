@@ -66,7 +66,7 @@ Docker 镜像不再把镜像内的 `model-pricing.yaml` 补种进挂载的配置
 
 - `src/auth/usage-pricing.ts` — 分层合并、override、内置目录解析
 - `src/auth/model-pricing-stock.ts` — 官方发行版本 SHA-256 白名单
-- `docker-entrypoint.sh`、`scripts/docker/lite-entrypoint.sh` — 内置模式下仅跳过顶层 `model-pricing.yaml`
+- `docker-entrypoint.sh`、`scripts/docker/lite-entrypoint.sh` — 内置模式下仅跳过顶层 `model-pricing.yaml` / `model-pricing.json`
 - `tests/unit/auth/pricing-builtin-defaults.test.ts` — 升级、用户自定义、override、全新挂载
 - `tests/unit/ci/docker-entrypoint-seed.test.ts` — 两个 entrypoint 的补种/跳过行为
 - `tests/_fixtures/pricing/model-pricing-stock-2026-11-03.yaml` — 真实历史版本样本（摘要见白名单）

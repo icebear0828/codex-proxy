@@ -18,8 +18,9 @@ set -e
 # CODEX_PROXY_BUILTIN_DEFAULTS_DIR (both Dockerfiles point it at /defaults) the
 # server reads /defaults/model-pricing.yaml directly, so the top-level
 # model-pricing.yaml is NOT seeded into the volume (#907). Seeding it produced a
-# stale copy that shadowed every later price update. Only that one top-level file
-# is skipped — nested files and every other default are still seeded.
+# stale copy that shadowed every later price update. A top-level
+# model-pricing.json is skipped for the same reason (the server falls back to it
+# when no YAML exists). Nested files and every other default are still seeded.
 # >>> config-seed
 BUILTIN_DEFAULTS_DIR="${CODEX_PROXY_BUILTIN_DEFAULTS_DIR:-}"
 DEFAULTS_DIR="${CODEX_ENTRYPOINT_DEFAULTS_DIR:-/defaults}"
@@ -40,7 +41,7 @@ seed_config_defaults() {
       else
         echo "[Init] WARNING: cannot create $dst_dir/$name — skipping that subtree" >&2
       fi
-    elif [ "$skip_builtin_pricing" = "1" ] && [ "$name" = "model-pricing.yaml" ]; then
+    elif [ "$skip_builtin_pricing" = "1" ] && { [ "$name" = "model-pricing.yaml" ] || [ "$name" = "model-pricing.json" ]; }; then
       # Built-in mode: the image copy is authoritative and read from /defaults.
       continue
     elif [ ! -e "$dst_dir/$name" ]; then
