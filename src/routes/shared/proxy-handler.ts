@@ -41,10 +41,12 @@ import type {
 import { getSessionAffinityMap } from "../../auth/session-affinity.js";
 import { randomUUID } from "crypto";
 import {
+  respondWithModelNotAvailableForPlan,
   respondWithNoAccount,
   respondWithPreviousResponseNotFound,
   respondWithProxyError,
 } from "./proxy-error-response.js";
+import { getModelPlanTypes, isPlanFetched } from "../../models/model-store.js";
 import { applyProxyErrorRetryTransition } from "./proxy-error-retry-transition.js";
 import { createImplicitResumeLifecycle } from "./proxy-implicit-resume-lifecycle.js";
 import { captureImplicitResumeRequestState } from "./proxy-implicit-resume-request.js";
@@ -97,6 +99,28 @@ async function respondNoAccountOrFallback(
       req,
       fmt,
     });
+  }
+  if (!tierRestricted && req.codexRequest.model && typeof options.accountPool.getAccounts === "function") {
+    const entitledPlans = getModelPlanTypes(req.codexRequest.model);
+    if (entitledPlans.length > 0) {
+      const entitledSet = new Set(entitledPlans);
+      const activeAccounts = options.accountPool.getAccounts().filter((a) => a.status === "active");
+      const activePlans = [
+        ...new Set(activeAccounts.map((a) => a.planType).filter((p): p is string => Boolean(p))),
+      ];
+      if (
+        activeAccounts.length > 0 &&
+        activePlans.length > 0 &&
+        activeAccounts.every((a) => a.planType != null && isPlanFetched(a.planType) && !entitledSet.has(a.planType))
+      ) {
+        return respondWithModelNotAvailableForPlan({
+          c: options.c,
+          model: req.codexRequest.model,
+          activePlans,
+          entitledPlans,
+        });
+      }
+    }
   }
   return respondWithNoAccount({ c: options.c, req, fmt });
 }

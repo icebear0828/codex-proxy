@@ -24,6 +24,7 @@ import { AccountMutationService } from "../services/account-mutation.js";
 import { FallbackUpstreamStore } from "../auth/fallback-upstream.js";
 import { getFallbackActivity } from "../auth/fallback-state.js";
 import { getProxyUrl as getRuntimeProxyUrl } from "../tls/proxy.js";
+import { triggerImmediateRefresh } from "../models/model-fetcher.js";
 import {
   buildAccountExportPayload,
   parseAccountExportFormat,
@@ -113,14 +114,22 @@ export function createAccountRoutes(pool: AccountPool, scheduler: RefreshSchedul
       c.status(400);
       return c.json({ error: "Invalid request", details: [{ message: "No importable accounts found" }] });
     }
-    return c.json({ success: true, ...(await importSvc.importMany(entries)) });
+    const importResult = await importSvc.importMany(entries);
+    if (importResult.added > 0 || importResult.updated > 0) {
+      triggerImmediateRefresh();
+    }
+    return c.json({ success: true, ...importResult });
   });
 
   app.post("/auth/accounts/batch-delete", async (c) => {
     const body = await c.req.json();
     const parsed = BatchIdsSchema.safeParse(body);
     if (!parsed.success) { c.status(400); return c.json({ error: "Invalid request", details: parsed.error.issues }); }
-    return c.json({ success: true, ...mutationSvc.deleteBatch(parsed.data.ids) });
+    const deleteResult = mutationSvc.deleteBatch(parsed.data.ids);
+    if (deleteResult.deleted > 0) {
+      triggerImmediateRefresh();
+    }
+    return c.json({ success: true, ...deleteResult });
   });
 
   app.post("/auth/accounts/batch-status", async (c) => {
@@ -252,12 +261,14 @@ export function createAccountRoutes(pool: AccountPool, scheduler: RefreshSchedul
     const body = await c.req.json<{ token?: string; refreshToken?: string }>();
     const result = await importSvc.importOne(body.token?.trim(), body.refreshToken?.trim());
     if (!result.ok) { c.status(result.kind === "refresh_failed" ? 502 : 400); return c.json({ error: result.error }); }
+    triggerImmediateRefresh();
     return c.json({ success: true, account: result.account });
   });
 
   app.delete("/auth/accounts/:id", (c) => {
     const { deleted } = mutationSvc.deleteBatch([c.req.param("id")]);
     if (!deleted) { c.status(404); return c.json({ error: "Account not found" }); }
+    triggerImmediateRefresh();
     return c.json({ success: true });
   });
 

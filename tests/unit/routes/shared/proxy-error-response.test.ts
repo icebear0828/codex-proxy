@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import {
   buildAccountExhaustionDetail,
+  respondWithModelNotAvailableForPlan,
   respondWithNoAccount,
   respondWithPreviousResponseNotFound,
   respondWithProxyError,
@@ -177,6 +178,29 @@ describe("proxy error response helpers", () => {
         code: "previous_response_not_found",
         param: "previous_response_id",
         message: "Previous response with id 'resp_stale_123' not found.",
+      },
+    });
+  });
+
+  it("formats model_not_available_for_plan as HTTP 400 JSON with plan details", async () => {
+    const app = new Hono();
+    app.get("/plan-mismatch", (c) => respondWithModelNotAvailableForPlan({
+      c,
+      model: "gpt-6.2-sol",
+      activePlans: ["plus"],
+      entitledPlans: ["prolite"],
+    }));
+
+    const res = await app.request("/plan-mismatch");
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        code: "model_not_available_for_plan",
+        param: "model",
+        message: 'Model "gpt-6.2-sol" is not available for active account plan(s) (plus); entitled plan(s): prolite.',
       },
     });
   });

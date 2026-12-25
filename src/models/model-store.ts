@@ -673,6 +673,29 @@ export class ModelStore {
     this.syncCache();
   }
 
+  /**
+   * Drop all plan snapshots whose planType is not in `activePlans`.
+   * Rebuilds the catalog and syncs models-cache.yaml once if any were removed.
+   */
+  prunePlanSnapshots(activePlans: ReadonlySet<string>): string[] {
+    const removed: string[] = [];
+    const trackedPlans = new Set<string>([
+      ...this.planModelSnapshots.keys(),
+      ...this.planModelMap.keys(),
+    ]);
+    for (const planType of trackedPlans) {
+      if (activePlans.has(planType)) continue;
+      this.planModelSnapshots.delete(planType);
+      this.planModelMap.delete(planType);
+      removed.push(planType);
+    }
+    if (removed.length > 0) {
+      this.rebuildCatalogFromPlanSnapshots();
+      this.syncCache();
+    }
+    return removed;
+  }
+
   resolveModelId(input: string): string {
     const trimmed = input.trim();
     const resolved = this.resolveAliasChain(trimmed);
@@ -1176,6 +1199,10 @@ export function hasAccountSnapshots(): boolean {
 
 export function removePlanSnapshot(planType: string): void {
   _instance.removePlanSnapshot(planType);
+}
+
+export function prunePlanSnapshots(activePlans: ReadonlySet<string>): string[] {
+  return _instance.prunePlanSnapshots(activePlans);
 }
 
 export function resolveModelId(input: string): string {
