@@ -217,6 +217,15 @@ describe("auto-updater state machine", () => {
     expect(mockOptions.rebuildTrayMenu).toHaveBeenCalled();
   });
 
+  it("clears the previous error when a transfer resumes", () => {
+    initAutoUpdater(mockOptions);
+    mockAutoUpdater.emit("update-available", { version: "2.0.0" });
+    mockAutoUpdater.emit("download-progress", { percent: 90 });
+    mockAutoUpdater.emit("error", new Error("Network interrupted"));
+    mockAutoUpdater.emit("download-progress", { percent: 90 });
+    expect(getAutoUpdateState()).toMatchObject({ progress: 90, error: null, downloading: true });
+  });
+
   it("stopAutoUpdater clears all timers", () => {
     initAutoUpdater(mockOptions);
 
