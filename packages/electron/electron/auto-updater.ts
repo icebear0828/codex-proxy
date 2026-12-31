@@ -6,8 +6,11 @@
  */
 
 import { autoUpdater, type UpdateInfo, type ProgressInfo } from "electron-updater";
+import { join } from "node:path";
+import { getAppCacheDir } from "electron-updater/out/AppAdapter.js";
 import { BrowserWindow, shell } from "electron";
 import { IS_MAC, GITHUB_REPO } from "./constants.js";
+import { enableResumableDownloads } from "./resumable-download.js";
 
 export interface AutoUpdateState {
   checking: boolean;
@@ -43,6 +46,7 @@ const state: AutoUpdateState = {
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
 const INITIAL_DELAY_MS = 30_000; // 30 seconds after startup
 
+let restoreDownload: (() => void) | undefined;
 let checkTimer: ReturnType<typeof setInterval> | null = null;
 let initialTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -53,9 +57,13 @@ export function getAutoUpdateState(): AutoUpdateState {
 export function initAutoUpdater(options: AutoUpdaterOptions): void {
   const isAutoUpdate = options.autoUpdate ?? true;
   const isAutoDownload = !IS_MAC;
+  let trayProgress = 0;
 
   // Desktop updates always download silently and are installed from the page.
   // macOS always false — ad-hoc signed zips can't be auto-installed
+  if (isAutoDownload) {
+    restoreDownload ??= enableResumableDownloads(autoUpdater, join(getAppCacheDir(), "codex-proxy-downloads"));
+  }
   autoUpdater.autoDownload = isAutoDownload;
   autoUpdater.autoInstallOnAppQuit = false;
   // Beta channel opt-in via config.update.allow_prerelease (default false).
@@ -73,12 +81,11 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
     state.updateAvailable = true;
     state.version = info.version;
     state.releaseUrl = `https://github.com/${GITHUB_REPO}/releases/tag/v${info.version}`;
-    options.rebuildTrayMenu();
-
     state.downloading = isAutoDownload;
     state.downloaded = false;
     state.progress = 0;
-
+    trayProgress = 0;
+    options.rebuildTrayMenu();
   });
 
   autoUpdater.on("update-not-available", () => {
@@ -87,17 +94,18 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
   });
 
   autoUpdater.on("download-progress", (progress: ProgressInfo) => {
+    const retrying = state.error !== null;
     state.downloading = true;
+    state.error = null;
     const rounded = Math.round(progress.percent);
     // Update dock/taskbar progress bar
     const win = options.getMainWindow();
     if (win) win.setProgressBar(progress.percent / 100);
     // Throttle tray rebuilds to every 10% increment
-    if (rounded - state.progress >= 10 || rounded === 100) {
-      state.progress = rounded;
+    state.progress = rounded;
+    if (retrying || rounded - trayProgress >= 10 || rounded === 100) {
+      trayProgress = rounded;
       options.rebuildTrayMenu();
-    } else {
-      state.progress = rounded;
     }
   });
 
@@ -105,6 +113,7 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
     state.version = info.version;
     state.updateAvailable = true;
     state.downloading = false;
+    state.error = null;
     state.downloaded = true;
     state.progress = 100;
     options.rebuildTrayMenu();
@@ -129,11 +138,7 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
 
   if (isAutoUpdate) {
     // Initial check after delay
-    initialTimer = setTimeout(() => {
-      autoUpdater.checkForUpdates().catch((err: Error) => {
-        console.warn("[AutoUpdater] Initial check failed:", err.message);
-      });
-    }, INITIAL_DELAY_MS);
+    initialTimer = setTimeout(checkForUpdateManual, INITIAL_DELAY_MS);
 
     // Periodic check
     checkTimer = setInterval(() => {
@@ -145,9 +150,10 @@ export function initAutoUpdater(options: AutoUpdaterOptions): void {
 
 export function checkForUpdateManual(): void {
   if (state.checking || state.downloading || state.downloaded) return;
-  autoUpdater.checkForUpdates().catch((err: Error) => {
-    console.warn("[AutoUpdater] Manual check failed:", err.message);
-  });
+  // Automatic downloads reject separately from the update check on disconnect.
+  autoUpdater.checkForUpdates()
+    .then(result => result?.downloadPromise)
+    .catch((err: Error) => console.warn("[AutoUpdater] Update failed:", err.message));
 }
 
 /** Open release page on macOS; download installer on Windows/Linux. */
@@ -170,6 +176,8 @@ export function installUpdate(): void {
 }
 
 export function stopAutoUpdater(): void {
+  restoreDownload?.();
+  restoreDownload = undefined;
   autoUpdater.removeAllListeners();
   if (initialTimer) {
     clearTimeout(initialTimer);
