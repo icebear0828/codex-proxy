@@ -518,6 +518,105 @@ describe("proxy-handler integration", () => {
     expect(body.message).toContain("Implicit resume failed: missing_tool_calls");
   });
 
+  it("allows oversized self-contained replay when paired tool call and output precede a later assistant message (#909)", async () => {
+    let capturedRequest: CodexResponsesRequest | null = null;
+    mockCreateResponse = (req) => {
+      capturedRequest = req;
+      return Promise.resolve(new Response("data: {}\n\n"));
+    };
+
+    const req: ProxyRequest = {
+      ...createDefaultRequest(),
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        prompt_cache_key: "thread-large-self-contained-after-assistant",
+        input: [
+          { role: "user", content: "读取文件" },
+          { type: "function_call", name: "read_file", call_id: "call_A", arguments: "{}" },
+          { type: "function_call_output", call_id: "call_A", output: "x".repeat(2_000_001) },
+          { role: "assistant", content: "已读取。" },
+          { role: "user", content: "继续" },
+        ],
+      },
+    };
+    const promptCacheIdentity = resolvePromptCacheIdentity(req.codexRequest, req.clientConversationId);
+    const variantHash = computeVariantHash(
+      req.codexRequest.instructions,
+      req.codexRequest.tools,
+      buildVariantIdentity(req.codexRequest, promptCacheIdentity),
+    );
+    getSessionAffinityMap().record(
+      "resp_prev_paired_before_assistant",
+      "e1",
+      "thread-large-self-contained-after-assistant",
+      undefined,
+      "You are helpful",
+      21,
+      ["call_A"],
+      variantHash,
+    );
+
+    const accountPool = createMockAccountPool();
+    const fmt = createMockFormatAdapter();
+    const { app } = buildTestApp({ accountPool, fmt, req });
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(capturedRequest).not.toBeNull();
+    expect(capturedRequest!.previous_response_id).toBeUndefined();
+    expect(capturedRequest!.input).toHaveLength(5);
+  });
+
+  it("still blocks oversized replay when stored function_call truly lacks any output in input", async () => {
+    const createSpy = vi.fn(() => Promise.resolve(new Response("data: {}\n\n")));
+    mockCreateResponse = createSpy;
+
+    const req: ProxyRequest = {
+      ...createDefaultRequest(),
+      codexRequest: {
+        ...createDefaultRequest().codexRequest,
+        prompt_cache_key: "thread-large-truly-unanswered",
+        input: [
+          { role: "user", content: "读取文件" },
+          { type: "function_call", name: "read_file", call_id: "call_A", arguments: "{}" },
+          { role: "assistant", content: "x".repeat(2_000_001) },
+          { role: "user", content: "继续" },
+        ],
+      },
+    };
+    const promptCacheIdentity = resolvePromptCacheIdentity(req.codexRequest, req.clientConversationId);
+    const variantHash = computeVariantHash(
+      req.codexRequest.instructions,
+      req.codexRequest.tools,
+      buildVariantIdentity(req.codexRequest, promptCacheIdentity),
+    );
+    getSessionAffinityMap().record(
+      "resp_prev_truly_unanswered",
+      "e1",
+      "thread-large-truly-unanswered",
+      undefined,
+      "You are helpful",
+      21,
+      ["call_A"],
+      variantHash,
+    );
+
+    const accountPool = createMockAccountPool();
+    const fmt = createMockFormatAdapter();
+    const { app } = buildTestApp({ accountPool, fmt, req });
+
+    const res = await app.request("/test", { method: "POST" });
+    expect(res.status).toBe(413);
+    expect(createSpy).not.toHaveBeenCalled();
+
+    const body = await res.json();
+    expect(body).toMatchObject({
+      error: "api_error",
+      status: 413,
+    });
+    expect(body.message).toContain("Implicit resume failed: unanswered_tool_calls");
+  });
+
   // 3. Streaming success
   it("returns text/event-stream with SSE chunks for streaming", async () => {
     const accountPool = createMockAccountPool();

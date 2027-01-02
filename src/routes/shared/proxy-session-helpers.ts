@@ -110,6 +110,11 @@ export interface ImplicitResumeOpts {
    *  client is doing a self-contained full-history replay and we should NOT
    *  treat the absence of that id in session-affinity as "missing tool calls". */
   inlineFunctionCallIds?: string[];
+  /** call_ids of `function_call_output` / `custom_tool_call_output` items
+   *  present anywhere in the full request input (including before a later
+   *  `assistant` message). Used to recognize a self-contained full-history
+   *  replay when `continuationInputStart` has advanced past the tool outputs. */
+  inlineFunctionCallOutputIds?: string[];
 }
 
 /** Reason why implicit resume was rejected, or null if it would activate.
@@ -135,6 +140,7 @@ export function evaluateImplicitResume(opts: ImplicitResumeOpts):
   }
   const storedFunctionCallIds = new Set(opts.storedFunctionCallIds ?? []);
   const inlineFunctionCallIds = new Set(opts.inlineFunctionCallIds ?? []);
+  const inlineFunctionCallOutputIds = new Set(opts.inlineFunctionCallOutputIds ?? []);
   const requiredFunctionCallOutputIds = opts.requiredFunctionCallOutputIds ?? [];
 
   // Self-contained replay: every function_call_output in the input is paired
@@ -158,6 +164,19 @@ export function evaluateImplicitResume(opts: ImplicitResumeOpts):
   const requiredSet = new Set(requiredFunctionCallOutputIds);
   const unansweredCallIds = [...storedFunctionCallIds].filter((id) => !requiredSet.has(id));
   if (unansweredCallIds.length > 0) {
+    // Full-history replay where the client already answered every inlined tool
+    // call earlier in `input` (e.g. before a subsequent `assistant` message):
+    // `continuationInputStart` moved past those outputs so `requiredSet` is empty,
+    // and implicit resume against the older cached response is not applicable,
+    // but the full input itself is self-contained and must not trigger a 413 guard.
+    if (
+      inlineFunctionCallIds.size > 0 &&
+      inlineFunctionCallOutputIds.size > 0 &&
+      [...inlineFunctionCallOutputIds].every((id) => inlineFunctionCallIds.has(id)) &&
+      [...inlineFunctionCallIds].every((id) => inlineFunctionCallOutputIds.has(id))
+    ) {
+      return { active: false, reason: "self_contained_replay" };
+    }
     return { active: false, reason: "unanswered_tool_calls", unansweredCallIds };
   }
   return { active: true, reason: null };

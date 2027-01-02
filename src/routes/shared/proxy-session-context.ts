@@ -76,11 +76,14 @@ export function buildProxySessionContext(
   const implicitStoredFunctionCallIds = implicitPrevRespId
     ? affinityMap.lookupFunctionCallIds(implicitPrevRespId)
     : [];
-  // Function_call entries inlined in the full request input — used by
-  // evaluateImplicitResume to detect self-contained replays where matching
-  // pairs already exist in the payload and resume is not applicable.
+  // Function_call and tool-output entries inlined in the full request input —
+  // used by evaluateImplicitResume to detect self-contained replays where
+  // matching pairs already exist in the payload and resume is not applicable.
   const inlineFunctionCallIds = implicitPrevRespId
     ? getInlineFunctionCallIds(codexRequest.input)
+    : [];
+  const inlineFunctionCallOutputIds = implicitPrevRespId
+    ? getFunctionCallOutputIds(codexRequest.input)
     : [];
   const preferredEntryId =
     explicitPrevRespId
@@ -131,6 +134,7 @@ export function buildProxySessionContext(
       requiredFunctionCallOutputIds,
       storedFunctionCallIds: implicitStoredFunctionCallIds,
       inlineFunctionCallIds,
+      inlineFunctionCallOutputIds,
     },
   };
 }
