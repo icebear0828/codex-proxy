@@ -2,7 +2,11 @@ import { createHash } from "crypto";
 import { SessionAffinityMap } from "@src/auth/session-affinity.js";
 import type { CodexResponsesRequest } from "@src/proxy/codex-types.js";
 import { buildProxySessionContext } from "@src/routes/shared/proxy-session-context.js";
-import { buildVariantIdentity, resolvePromptCacheIdentity } from "@src/routes/shared/proxy-session-helpers.js";
+import {
+  buildVariantIdentity,
+  evaluateImplicitResume,
+  resolvePromptCacheIdentity,
+} from "@src/routes/shared/proxy-session-helpers.js";
 
 function sha256(s: string): string {
   return createHash("sha256").update(s).digest("hex");
@@ -165,7 +169,49 @@ describe("buildProxySessionContext", () => {
       requiredFunctionCallOutputIds: ["call_a"],
       storedFunctionCallIds: ["call_a"],
       inlineFunctionCallIds: ["call_a"],
+      inlineFunctionCallOutputIds: ["call_a"],
     });
+  });
+
+  it("collects inline tool outputs before a later assistant message for self-contained replay detection", () => {
+    const affinityMap = makeAffinityMap();
+    const request = makeProxyRequest({
+      clientConversationId: "client-thread",
+      codexRequest: makeCodexRequest({
+        input: [
+          { role: "user", content: "read file" },
+          { type: "function_call", call_id: "call_a", name: "read_file", arguments: "{}" },
+          { type: "function_call_output", call_id: "call_a", output: "done" },
+          { role: "assistant", content: "already read" },
+          { role: "user", content: "continue" },
+        ],
+        tools: [{ type: "function", name: "read_file" }],
+      }),
+    });
+    const variantHash = variantHashFor(request);
+    affinityMap.record(
+      "resp_implicit",
+      "entry-implicit",
+      "client-thread",
+      "turn-implicit",
+      "system",
+      55,
+      ["call_a"],
+      variantHash,
+    );
+
+    const context = buildProxySessionContext({ request, affinityMap });
+
+    expect(context.continuationInputStart).toBe(4);
+    expect(context.requiredFunctionCallOutputIds).toEqual([]);
+    expect(context.resumeEvaluationInput.inlineFunctionCallIds).toEqual(["call_a"]);
+    expect(context.resumeEvaluationInput.inlineFunctionCallOutputIds).toEqual(["call_a"]);
+    expect(
+      evaluateImplicitResume({
+        ...context.resumeEvaluationInput,
+        acquiredEntryId: "entry-implicit",
+      }),
+    ).toEqual({ active: false, reason: "self_contained_replay" });
   });
 
   it("derives correct variantHash and currentInstructions when system instructions are inlined in input[0]", () => {

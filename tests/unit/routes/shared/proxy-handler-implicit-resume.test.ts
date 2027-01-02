@@ -204,6 +204,93 @@ describe("shouldActivateImplicitResume", () => {
     });
     expect(result.reason).toBe("self_contained_replay");
   });
+
+  it("完整历史中的 function_call 与 function_call_output 位于最后一条 assistant 之前时应判为 self_contained_replay，而非 unanswered_tool_calls (#909)", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 4,
+      inputLength: 5,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_A"],
+      inlineFunctionCallIds: ["call_A"],
+      inlineFunctionCallOutputIds: ["call_A"],
+    });
+    expect(result).toEqual({ active: false, reason: "self_contained_replay" });
+  });
+
+  it("完整历史中仍有未配对的 inline function_call 时仍判为 unanswered_tool_calls", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 5,
+      inputLength: 6,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_A", "call_B"],
+      inlineFunctionCallIds: ["call_A", "call_B"],
+      inlineFunctionCallOutputIds: ["call_A"],
+    });
+    expect(result.active).toBe(false);
+    expect(result.reason).toBe("unanswered_tool_calls");
+  });
+
+  it("完整历史中存在孤立 inline function_call_output 时不误判为 self_contained_replay", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 4,
+      inputLength: 5,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_A"],
+      inlineFunctionCallIds: ["call_A"],
+      inlineFunctionCallOutputIds: ["call_A", "call_orphan"],
+    });
+    expect(result.active).toBe(false);
+    expect(result.reason).toBe("unanswered_tool_calls");
+  });
+
+  it("上一轮无未答 function_call 时，历史中已配对的工具调用不影响正常激活隐式续链", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 4,
+      inputLength: 5,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: [],
+      inlineFunctionCallIds: ["call_A"],
+      inlineFunctionCallOutputIds: ["call_A"],
+    });
+    expect(result).toEqual({ active: true, reason: null });
+  });
+
+  it("压缩或重放后完整历史仅含新配对工具调用而缓存残留旧 call_id 时返回 self_contained_replay", () => {
+    const result = evaluateImplicitResume({
+      implicitPrevRespId: "resp_prev",
+      continuationInputStart: 4,
+      inputLength: 5,
+      preferredEntryId: "entry_1",
+      acquiredEntryId: "entry_1",
+      currentInstructions: "system-a",
+      storedInstructionsHash: "c38ad4c6a125984c19638a6db37117192367b6cec1e73825a9f1c09d60a59a92",
+      requiredFunctionCallOutputIds: [],
+      storedFunctionCallIds: ["call_old"],
+      inlineFunctionCallIds: ["call_new"],
+      inlineFunctionCallOutputIds: ["call_new"],
+    });
+    expect(result).toEqual({ active: false, reason: "self_contained_replay" });
+  });
 });
 
 describe("getInlineFunctionCallIds / isSelfContainedReplay", () => {
